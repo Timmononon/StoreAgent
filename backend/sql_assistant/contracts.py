@@ -315,6 +315,7 @@ class SqlPolicy:
         )
 
     def allows_relation(self, schema: str, table: str) -> bool:
+        # schema 和 table 白名单必须同时满足，表通配规则不能绕过 schema 限制。
         return schema in self.allowed_schemas and (
             f"{schema}.{table}" in self.allowed_tables
             or f"{schema}.*" in self.allowed_tables
