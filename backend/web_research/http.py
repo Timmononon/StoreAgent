@@ -495,6 +495,7 @@ class PinnedWebHttpTransport:
         self._policy = policy
         self._connector = connector
         self._ssl_context = ssl_context or ssl.create_default_context()
+        # 自定义 TLS 上下文同样必须校验证书与主机名，DNS pin 不替代服务端认证。
         if (
             self._ssl_context.verify_mode != ssl.CERT_REQUIRED
             or not self._ssl_context.check_hostname
