@@ -684,6 +684,7 @@ class WebResearchRuntime:
             or not math.isfinite(float(deadline_at))
         ):
             raise ValueError("deadline_at must be finite")
+        # 上游 Run 时限与当前请求时限取较早者，阶段调用不能延长整体预算。
         return min(local_deadline, float(deadline_at))
 
     def _now(self) -> datetime:
