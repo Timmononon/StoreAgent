@@ -552,6 +552,7 @@ class SqlPolicyCompiler:
                     relation.name,
                     catalog_column.name,
                 )
+                # 敏感列只允许直接输出后脱敏，不能借过滤或表达式间接泄露其值。
                 if sensitive and id(column) not in allowed_sensitive_nodes:
                     raise SqlPolicyError(
                         SqlPolicyCode.SENSITIVE_USAGE_DENIED,
