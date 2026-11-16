@@ -38,6 +38,7 @@ def browser_hardening_headers() -> dict[str, str]:
 
 
 def _is_frontend_html(*, path: str, headers: MutableHeaders) -> bool:
+    # 忽略 charset 等参数后识别 HTML，确保带编码声明的前端响应仍应用 CSP。
     content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "text/html":
         return False
