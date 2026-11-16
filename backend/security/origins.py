@@ -14,6 +14,7 @@ def canonical_http_origin(
         return None
     try:
         parsed = urlsplit(value.strip())
+        # 读取 port 属性才会校验端口格式与范围，异常统一按无效 Origin 处理。
         port = parsed.port
     except ValueError:
         return None
