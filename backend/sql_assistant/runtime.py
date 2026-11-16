@@ -292,6 +292,7 @@ class SqlAssistantRuntime:
         except SqlAssistantError:
             raise
         except Exception:
+            # 取消探针异常时停止查询，不能因无法确认取消状态而继续执行。
             raise SqlAssistantError(SqlAssistantErrorCode.QUERY_CANCELLED) from None
         if deadline_at is not None and self._monotonic() >= deadline_at:
             raise SqlAssistantError(
