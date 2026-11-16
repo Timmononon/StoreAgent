@@ -178,8 +178,7 @@ class SystemWebDnsResolver:
             try:
                 if not future.set_running_or_notify_cancel():
                     return
-                # A trailing root label prevents local resolver search suffixes
-                # from changing a canonical multi-label host.
+                # 末尾根标签阻止本地 DNS 搜索后缀改写已经规范化的多段主机名。
                 absolute_host = f"{host}."
                 records = socket.getaddrinfo(
                     absolute_host,
