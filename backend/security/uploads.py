@@ -177,6 +177,7 @@ def _validate_zip_document(path: Path, extension: str, policy: UploadPolicy) -> 
                 raise AppError(
                     ErrorCode.UPLOAD_INVALID, "文档解压后大小超过限制", status_code=400
                 )
+            # 总解压大小与压缩比共同约束，拒绝体积很小但膨胀异常的 Office 包。
             ratio = total_uncompressed / max(total_compressed, 1)
             if ratio > policy.max_compression_ratio:
                 raise AppError(
