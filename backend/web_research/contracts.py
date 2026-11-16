@@ -372,6 +372,7 @@ class WebResearchResult:
         if len(evidence) > _HARD_MAX_EVIDENCE_ITEMS:
             raise ValueError("WebResearchResult has too many evidence items")
         urls = [item.url for item in evidence]
+        # 单次结果中的来源 URL 唯一，防止重复证据占用有限的来源名额。
         if len(urls) != len(set(urls)):
             raise ValueError("WebResearchResult source URLs must be unique")
         object.__setattr__(self, "evidence", evidence)
