@@ -137,6 +137,7 @@ class WebSourceLedger:
 
         source_ids: list[str] = []
         for item in result.evidence:
+            # 同一 Run 再次召回相同 URL 时沿用 Source ID，保持已有引用稳定。
             source_id = self._ids_by_url.get(item.url)
             if source_id is None:
                 source_id = f"S{len(self._sources) + 1}"
