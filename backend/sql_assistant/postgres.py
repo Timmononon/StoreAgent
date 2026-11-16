@@ -1073,6 +1073,7 @@ class PostgresSqlAssistantAdapter:
                         break
                     normalized: list[Any] = []
                     for ordinal, value in enumerate(raw_row):
+                        # 敏感单元格先替换再序列化，原值不进入公开结果和字节预算计算。
                         cell = (
                             _MASKED_VALUE
                             if ordinal in masked_ordinals
