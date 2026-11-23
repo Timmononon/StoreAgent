@@ -71,6 +71,7 @@ def _app(*, role: str = "admin"):
     app.include_router(router)
     fake = _FakeModelControl()
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=1,
         username="alice",
         role=role,
     )

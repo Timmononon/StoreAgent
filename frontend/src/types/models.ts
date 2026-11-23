@@ -24,6 +24,7 @@ export interface ModelRoleRequirement {
 }
 
 export interface ModelControlPlane {
+  evaluation_connection_model?: string | null;
   schema_version: 1;
   catalog_hash: string;
   // 凭据原值由服务端持有，前端只接收是否已配置。

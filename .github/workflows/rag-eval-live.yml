@@ -3,6 +3,10 @@ name: RAG live quality gate
 on:
   workflow_dispatch:
     inputs:
+      owner_id:
+        description: Administrator account ID that owns the evaluation corpus
+        required: true
+        type: number
       profile_id:
         description: Stable name for the configured model/retrieval profile
         required: true
@@ -30,6 +34,7 @@ jobs:
         run: uv sync --dev --locked
       - name: Execute the production RAG Adapter
         env:
+          OWNER_ID: ${{ inputs.owner_id }}
           PROFILE_ID: ${{ inputs.profile_id }}
           INDEX_ID: ${{ inputs.index_id }}
           TIMEOUT_SECONDS: ${{ inputs.timeout_seconds }}
@@ -46,7 +51,7 @@ jobs:
             --report .artifacts/rag-eval/live-report.json \
             --markdown .artifacts/rag-eval/live-report.md \
             --profile-id "$PROFILE_ID" \
-            --index-id "$INDEX_ID" \
+            --owner-id "$OWNER_ID" --index-id "$INDEX_ID" \
             --timeout-seconds "$TIMEOUT_SECONDS" \
             $BASELINE_ARGS \
             --fail-on-regression

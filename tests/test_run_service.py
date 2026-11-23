@@ -25,8 +25,8 @@ class RunServiceTests(unittest.TestCase):
         with self.Session.begin() as db:
             db.add_all(
                 [
-                    User(username="alice", password_hash="hash", role="user"),
-                    User(username="bob", password_hash="hash", role="user"),
+                    User(username="alice"),
+                    User(username="bob"),
                 ]
             )
         self.repository = RunRepository(self.Session)
@@ -41,7 +41,7 @@ class RunServiceTests(unittest.TestCase):
 
     def create(self, key="request-1", **kwargs):
         return self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message=kwargs.pop("message", "hello"),
             idempotency_key=key,
@@ -97,7 +97,7 @@ class RunServiceTests(unittest.TestCase):
         )
 
         second = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message="second question",
             idempotency_key="request-2",
@@ -220,7 +220,7 @@ class RunServiceTests(unittest.TestCase):
             fencing_token=claimed.fencing_token,
         )
 
-        promoted = self.service.get_run(username="alice", run_id=second.run.id)
+        promoted = self.service.get_run(actor_id=1, run_id=second.run.id)
         self.assertEqual(RunStatus.PENDING, promoted.status)
         with self.Session() as db:
             assistant = (
@@ -246,7 +246,7 @@ class RunServiceTests(unittest.TestCase):
             )
             self.assertEqual("failed", run.status)
             self.assertEqual("incomplete", assistant.status)
-        failed = self.service.get_run(username="alice", run_id=claimed.id)
+        failed = self.service.get_run(actor_id=1, run_id=claimed.id)
         self.assertEqual("ORPHAN_RUN", failed.error_code)
         self.assertEqual("run", failed.error["category"])
         self.assertEqual("ownership", failed.error["stage"])
@@ -275,7 +275,7 @@ class RunServiceTests(unittest.TestCase):
             worker_id="worker-1",
         )
         cancelling = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
         )
 
@@ -297,7 +297,7 @@ class RunServiceTests(unittest.TestCase):
             worker_id="worker-1",
         )
         cancelling = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
         )
 
@@ -378,7 +378,7 @@ class RunServiceTests(unittest.TestCase):
     def test_run_ownership_is_enforced(self):
         reservation = self.create()
         with self.assertRaises(AppError) as raised:
-            self.service.get_run(username="bob", run_id=reservation.run.id)
+            self.service.get_run(actor_id=2, run_id=reservation.run.id)
         self.assertEqual(ErrorCode.RUN_NOT_FOUND, raised.exception.code)
 
     def test_state_machine_rejects_invalid_edge(self):

@@ -12,8 +12,9 @@ dependencies = [
     "requests>=2.32.0",
     "pymilvus>=2.5.0,<3",
     "python-multipart>=0.0.9",
-    "pydantic>=2.8.0",
+    "pydantic>=2.12",
     "pydantic-settings>=2.4.0",
+    "cryptography>=46",
     "httpx>=0.27.0",
     "jsonschema>=4.23.0",
     "alembic>=1.13.0",
@@ -67,9 +68,27 @@ study = [
     "chromadb>=0.5.5",
     "bilibili-api-python>=17.0.0",
 ]
+gpu = [
+    "torch==2.13.0+cu130 ; sys_platform == 'linux' or sys_platform == 'win32'",
+]
+cpu = [
+    "torch==2.13.0",
+]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [project.scripts]
-storeagent-auth-cleanup = "backend.auth.cleanup:main"
 storeagent-indexing-worker = "backend.workers.indexing:main"
 storeagent-registry = "backend.tools.registry_cli:main"
 
@@ -94,7 +113,6 @@ python_version = "3.12"
 files = [
     "backend/agent/context.py",
     "backend/agent/runtime.py",
-    "backend/api/routes/auth.py",
     "backend/auth",
     "backend/core/errors.py",
     "backend/events/contracts.py",
@@ -140,3 +158,9 @@ fail_under = 80
 precision = 1
 show_missing = true
 skip_covered = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu130", extra = "gpu", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+]

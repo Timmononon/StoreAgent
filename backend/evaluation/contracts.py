@@ -12,6 +12,7 @@ from backend.evaluation.rag import (
     RagEvalReport,
 )
 from backend.model_control import ModelCatalogSnapshot
+from backend.evaluation.experiments import RagExperimentSnapshot
 
 
 class RagEvaluationJobStatus(StrEnum):
@@ -66,6 +67,7 @@ class RagEvaluationJobRecord(EvaluationContract):
     model_catalog_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     # Job 携带创建时的完整模型配置，Worker 重领时仍使用同一快照。
     model_snapshot: ModelCatalogSnapshot
+    experiment: RagExperimentSnapshot | None = None
     owner_worker_id: str | None = None
     lease_expires_at: datetime | None = None
     fencing_token: int = Field(ge=0)
@@ -131,6 +133,7 @@ class RagEvaluationCaseRecord(EvaluationContract):
 
 
 class ClaimedRagEvaluationJob(EvaluationContract):
+    owner_id: int = Field(gt=0)
     job: RagEvaluationJobRecord
     dataset: RagEvaluationDatasetRecord
     cases: tuple[RagEvaluationCaseRecord, ...]

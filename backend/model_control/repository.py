@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.core.errors import AppError, ErrorCode
 from backend.db.models import ModelAssignment, ModelProfile, User, utcnow
 from backend.infra.database import SessionLocal
+from backend.model_control.connections import ModelConnections
 from backend.model_control.contracts import (
     MODEL_ROLE_REQUIREMENTS,
     ModelProfileRecord,
@@ -25,6 +26,7 @@ class ModelControlRepository:
 
     def __init__(self, session_factory: SessionFactory = SessionLocal) -> None:
         self._session_factory = session_factory
+        self.connections = ModelConnections(session_factory)
 
     @staticmethod
     def _record(profile: ModelProfile) -> ModelProfileRecord:

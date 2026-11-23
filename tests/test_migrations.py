@@ -154,9 +154,11 @@ class MigrationTests(unittest.TestCase):
                     }
                 )
             )
-            self.assertIn(
-                "ix_refresh_tokens_expires_at",
-                {index["name"] for index in inspector.get_indexes("refresh_tokens")},
+            self.assertNotIn("refresh_tokens", tables)
+            self.assertIn("account_refs", tables)
+            self.assertNotIn(
+                "password_hash",
+                {c["name"] for c in inspector.get_columns("account_refs")},
             )
             self.assertNotIn("document_catalog_states", tables)
             version_columns = {
@@ -232,7 +234,7 @@ class MigrationTests(unittest.TestCase):
                 )
             engine.dispose()
 
-            command.upgrade(config, "head")
+            command.upgrade(config, "0019_rag_experiments")
             engine = create_engine(url)
             inspector = inspect(engine)
             self.assertTrue(

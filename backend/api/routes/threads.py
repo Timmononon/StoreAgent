@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 from starlette.concurrency import run_in_threadpool
 
 from backend.core.errors import AppError, ErrorCode
-from backend.db.models import User
+from backend.auth.principal import Principal
 from backend.infra.auth import get_current_user
 from backend.schemas.threads import (
     ThreadCreateRequest,
@@ -28,11 +28,11 @@ router = APIRouter(prefix="/v1", tags=["threads"])
 )
 async def create_thread(
     request: ThreadCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ) -> ThreadResponse:
     thread = await run_in_threadpool(
         thread_service.create_thread,
-        username=current_user.username,
+        actor_id=current_user.id,
         title=request.title,
     )
     return ThreadResponse.model_validate(thread)
@@ -40,11 +40,11 @@ async def create_thread(
 
 @router.get("/threads", response_model=ThreadListResponse)
 async def list_threads(
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ) -> ThreadListResponse:
     records = await run_in_threadpool(
         thread_service.list_threads,
-        username=current_user.username,
+        actor_id=current_user.id,
     )
     return ThreadListResponse(
         threads=[ThreadInfo.model_validate(record) for record in records]
@@ -59,11 +59,11 @@ async def get_thread_messages(
     thread_id: ThreadId,
     before: int | None = Query(default=None, ge=1),
     limit: int = Query(default=200, ge=1, le=500),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ) -> ThreadMessagesResponse:
     page = await run_in_threadpool(
         thread_service.recent_messages,
-        username=current_user.username,
+        actor_id=current_user.id,
         thread_id=thread_id,
         before=before,
         limit=limit,
@@ -74,11 +74,11 @@ async def get_thread_messages(
 @router.delete("/threads/{thread_id}", response_model=ThreadDeleteResponse)
 async def delete_thread(
     thread_id: ThreadId,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ) -> ThreadDeleteResponse:
     deleted = await run_in_threadpool(
         thread_service.delete_thread,
-        username=current_user.username,
+        actor_id=current_user.id,
         thread_id=thread_id,
     )
     if not deleted:

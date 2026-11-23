@@ -90,26 +90,33 @@ class NativeCheckpointGraphTests(unittest.TestCase):
 
     def test_durable_resume_rejects_a_different_or_missing_tenant_context(self):
         context_a = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-1",
             tenant_id="tenant-a",
         )
         context_b = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-1",
             tenant_id="tenant-b",
         )
         tenantless = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-1",
         )
         try:
             self.assertEqual(
                 "tenant-a",
-                _assert_checkpoint_tenant({"tenant_id": "tenant-a"}, context_a),
+                _assert_checkpoint_tenant(
+                    {"tenant_id": "tenant-a", "owner_id": 7}, context_a
+                ),
             )
             with self.assertRaises(AppError) as mismatched:
-                _assert_checkpoint_tenant({"tenant_id": "tenant-a"}, context_b)
+                _assert_checkpoint_tenant(
+                    {"tenant_id": "tenant-a", "owner_id": 7}, context_b
+                )
             with self.assertRaises(AppError) as missing_context:
                 _assert_checkpoint_tenant({"tenant_id": "tenant-a"}, tenantless)
             with self.assertRaises(AppError) as missing_checkpoint:
@@ -130,6 +137,7 @@ class NativeCheckpointGraphTests(unittest.TestCase):
         saver = InMemorySaver()
         config = {"configurable": {"thread_id": "run_native_resume"}}
         context = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-1",
             tenant_id="tenant-a",
@@ -172,6 +180,7 @@ class NativeCheckpointGraphTests(unittest.TestCase):
         saver = InMemorySaver()
         config = {"configurable": {"thread_id": "run_multi_hitl"}}
         context = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-1",
             tenant_id="tenant-a",
@@ -225,6 +234,9 @@ class NativeCheckpointGraphTests(unittest.TestCase):
 
 class NativeCheckpointRepositoryTests(unittest.TestCase):
     def setUp(self):
+        from tests.support import account_roles
+
+        self.roles = account_roles(self)
         self.engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
@@ -235,8 +247,8 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
         with self.Session.begin() as db:
             db.add_all(
                 [
-                    User(username="alice", password_hash="hash", role="user"),
-                    User(username="bob", password_hash="hash", role="user"),
+                    User(username="alice"),
+                    User(username="bob"),
                 ]
             )
         self.run_repository = RunRepository(self.Session)
@@ -257,7 +269,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
 
     def _pause(self, *, thread_id="thread-1", request_key="request-1"):
         reservation = self.run_service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id=thread_id,
             message="这个角色是什么属性？",
             idempotency_key=request_key,
@@ -319,7 +331,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
 
         with self.assertRaises(AppError) as denied:
             self.coordinator.accept(
-                username="bob",
+                actor_id=2,
                 run_id=claimed.id,
                 hitl_token=pause.hitl_token,
                 answer="丹瑾",
@@ -328,14 +340,14 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
         self.assertEqual(ErrorCode.RUN_NOT_FOUND, denied.exception.code)
 
         accepted = self.coordinator.accept(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
             hitl_token=pause.hitl_token,
             answer="丹瑾",
             idempotency_key="resume-1",
         )
         replayed = self.coordinator.accept(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
             hitl_token=pause.hitl_token,
             answer="丹瑾",
@@ -348,7 +360,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
         self.assertEqual(accepted.run.id, replayed.run.id)
         with self.assertRaises(AppError) as conflict:
             self.coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=claimed.id,
                 hitl_token=pause.hitl_token,
                 answer="丹恒",
@@ -370,8 +382,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
     def test_resume_preflight_rejects_before_checkpoint_run_or_event_writes(self):
         claimed, pause = self._pause()
         with self.Session.begin() as db:
-            user = db.query(User).filter(User.username == "alice").one()
-            user.role = "admin"
+            self.roles[1] = "admin"
             run = db.query(Run).filter(Run.id == claimed.id).one()
             run.skill_name = "knowledge-base"
             run.skill_version = "1.0.0"
@@ -399,7 +410,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
 
         with self.assertRaises(AppError) as denied:
             coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=claimed.id,
                 hitl_token=pause.hitl_token,
                 answer="丹瑾",
@@ -454,7 +465,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
             managed_control,
         ):
             accepted = coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=claimed.id,
                 hitl_token=pause.hitl_token,
                 answer="丹瑾",
@@ -495,14 +506,14 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
         )
 
         first = self.coordinator.accept(
-            username="alice",
+            actor_id=1,
             run_id=first_run.id,
             hitl_token=first_pause.hitl_token,
             answer="丹瑾",
             idempotency_key="same-client-key",
         )
         second = self.coordinator.accept(
-            username="alice",
+            actor_id=1,
             run_id=second_run.id,
             hitl_token=second_pause.hitl_token,
             answer="丹恒",
@@ -515,7 +526,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
     def test_normal_runner_path_creates_no_durable_checkpoint(self):
         pipeline, calls = NativeCheckpointGraphTests._pipeline(clarify_rounds=0)
         reservation = self.run_service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-no-checkpoint",
             message="丹瑾是什么属性？",
             idempotency_key="request-no-checkpoint",
@@ -525,6 +536,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
             worker_id="worker-normal",
         )
         context = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-no-checkpoint",
             tenant_id="default",
@@ -552,7 +564,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
     def test_runner_rebuild_resumes_from_run_checkpoint_after_process_change(self):
         pipeline, calls = NativeCheckpointGraphTests._pipeline(clarify_rounds=1)
         reservation = self.run_service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-runner",
             message="这个角色是什么属性？",
             idempotency_key="request-runner",
@@ -562,6 +574,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
             worker_id="worker-start",
         )
         context = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-runner",
             tenant_id="default",
@@ -593,14 +606,14 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
                     "retrieved_chunks", durable_state.get("rag_trace") or {}
                 )
                 accepted = self.coordinator.accept(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=paused.pause.hitl_token,
                     answer="丹瑾",
                     idempotency_key="resume-runner",
                 )
                 resumed = runner2.resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=paused.pause.hitl_token,
                     answer="丹瑾",
@@ -610,7 +623,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
                     preflight=lambda _state: None,
                 )
                 replayed = runner3.resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=paused.pause.hitl_token,
                     answer="丹瑾",
@@ -633,7 +646,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
     def test_runner_supports_two_cross_process_clarifications_and_replay(self):
         pipeline, calls = NativeCheckpointGraphTests._pipeline(clarify_rounds=2)
         reservation = self.run_service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-two-clarifications",
             message=NativeCheckpointGraphTests.QUESTION,
             idempotency_key="request-two-clarifications",
@@ -643,6 +656,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
             worker_id="worker-start",
         )
         context = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="alice",
             thread_id="thread-two-clarifications",
             tenant_id="default",
@@ -661,7 +675,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
                     fencing_token=claimed.fencing_token,
                 )
                 second = runners[1].resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=first.pause.hitl_token,
                     answer="角色是丹瑾",
@@ -671,7 +685,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
                     preflight=lambda _state: None,
                 )
                 completed = runners[2].resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=second.pause.hitl_token,
                     answer="查询当前版本",
@@ -681,7 +695,7 @@ class NativeCheckpointRepositoryTests(unittest.TestCase):
                     preflight=lambda _state: None,
                 )
                 replayed = runners[3].resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=claimed.id,
                     hitl_token=second.pause.hitl_token,
                     answer="查询当前版本",

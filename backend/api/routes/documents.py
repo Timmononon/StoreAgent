@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 
 from backend.api.resources import (
     delete_document_transactionally,
@@ -12,12 +13,12 @@ from backend.api.resources import (
     ensure_upload_dir,
 )
 from backend.core.errors import AppError, ErrorCode
-from backend.db.models import User
+from backend.auth.principal import Principal
 from backend.documents.catalog import (
     CleanupJobStatus,
     DocumentRecord,
 )
-from backend.infra.auth import require_admin
+from backend.infra.auth import get_current_user
 from backend.schemas import (
     DocumentDeleteJobResponse,
     DocumentDeleteStartResponse,
@@ -84,12 +85,13 @@ def _document_info(record: DocumentRecord) -> DocumentInfo:
     )
 
 
-def _list_documents_sync() -> list[DocumentInfo]:
+def _list_documents_sync(owner_id: int) -> list[DocumentInfo]:
     documents: list[DocumentInfo] = []
     offset = 0
     while True:
         page = document_catalog.list_documents(
             tenant_id=document_publication.config.tenant_id,
+            owner_id=owner_id,
             include_deleted=False,
             limit=1000,
             offset=offset,
@@ -109,10 +111,11 @@ _DELETE_STEPS = (
 )
 
 
-def _delete_job_view_sync(retirement_job_id: str) -> dict:
+def _delete_job_view_sync(retirement_job_id: str, owner_id: int) -> dict:
     tenant_id = document_publication.config.tenant_id
     operation = document_catalog.get_retirement_job(
         job_id=retirement_job_id,
+        owner_id=owner_id,
         tenant_id=tenant_id,
     )
     jobs = document_catalog.list_cleanup_jobs_for_versions(
@@ -240,19 +243,20 @@ def _delete_job_view_sync(retirement_job_id: str) -> dict:
     }
 
 
-def _list_delete_job_views_sync() -> list[dict]:
+def _list_delete_job_views_sync(owner_id: int) -> list[dict]:
     operations = document_catalog.list_retirement_jobs(
         tenant_id=document_publication.config.tenant_id,
+        owner_id=owner_id,
         limit=100,
     )
-    return [_delete_job_view_sync(operation.id) for operation in operations]
+    return [_delete_job_view_sync(operation.id, owner_id) for operation in operations]
 
 
 @router.get("/documents", response_model=DocumentListResponse)
-async def list_documents(_: User = Depends(require_admin)):
+async def list_documents(user: Principal = Depends(get_current_user)):
     try:
         return DocumentListResponse(
-            documents=await asyncio.to_thread(_list_documents_sync)
+            documents=await asyncio.to_thread(_list_documents_sync, user.id)
         )
     except AppError:
         raise
@@ -272,7 +276,7 @@ async def list_documents(_: User = Depends(require_admin)):
 )
 async def upload_document_async(
     file: UploadFile = File(...),
-    user: User = Depends(require_admin),
+    user: Principal = Depends(get_current_user),
 ):
     await asyncio.to_thread(ensure_upload_dir)
     try:
@@ -312,9 +316,11 @@ async def upload_document_async(
     "/documents/upload/jobs/{job_id}",
     response_model=DocumentUploadJobResponse,
 )
-async def get_upload_job(job_id: str, _: User = Depends(require_admin)):
+async def get_upload_job(job_id: str, user: Principal = Depends(get_current_user)):
     return DocumentUploadJobResponse(
-        **await asyncio.to_thread(document_publication.get_job_view, job_id)
+        **await asyncio.to_thread(
+            document_publication.get_job_view, job_id, owner_id=user.id
+        )
     )
 
 
@@ -322,8 +328,10 @@ async def get_upload_job(job_id: str, _: User = Depends(require_admin)):
     "/documents/upload/jobs",
     response_model=list[DocumentUploadJobResponse],
 )
-async def list_upload_jobs(_: User = Depends(require_admin)):
-    jobs = await asyncio.to_thread(document_publication.list_job_views)
+async def list_upload_jobs(user: Principal = Depends(get_current_user)):
+    jobs = await asyncio.to_thread(
+        document_publication.list_job_views, owner_id=user.id
+    )
     return [DocumentUploadJobResponse(**job) for job in jobs]
 
 
@@ -334,11 +342,14 @@ async def list_upload_jobs(_: User = Depends(require_admin)):
 )
 async def delete_document_async(
     filename: str,
-    _: User = Depends(require_admin),
+    user: Principal = Depends(get_current_user),
+    document_id: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
 ):
     outcome = await asyncio.to_thread(
         delete_document_transactionally,
         filename,
+        owner_id=user.id,
+        document_id=document_id,
     )
     if not outcome.retirement_job_id:
         raise AppError(
@@ -362,9 +373,9 @@ async def delete_document_async(
     "/documents/delete/jobs/{job_id}",
     response_model=DocumentDeleteJobResponse,
 )
-async def get_delete_job(job_id: str, _: User = Depends(require_admin)):
+async def get_delete_job(job_id: str, user: Principal = Depends(get_current_user)):
     return DocumentDeleteJobResponse(
-        **await asyncio.to_thread(_delete_job_view_sync, job_id)
+        **await asyncio.to_thread(_delete_job_view_sync, job_id, user.id)
     )
 
 
@@ -372,6 +383,6 @@ async def get_delete_job(job_id: str, _: User = Depends(require_admin)):
     "/documents/delete/jobs",
     response_model=list[DocumentDeleteJobResponse],
 )
-async def list_delete_jobs(_: User = Depends(require_admin)):
-    jobs = await asyncio.to_thread(_list_delete_job_views_sync)
+async def list_delete_jobs(user: Principal = Depends(get_current_user)):
+    jobs = await asyncio.to_thread(_list_delete_job_views_sync, user.id)
     return [DocumentDeleteJobResponse(**job) for job in jobs]

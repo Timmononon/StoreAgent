@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from backend.model_control.contracts import (
     ModelProfileRecord,
@@ -25,6 +25,18 @@ class ModelProfileCreateRequest(ModelSchema):
     enabled: bool = True
 
 
+class ModelConnectionRequest(ModelSchema):
+    model_name: str = Field(min_length=1, max_length=160)
+    base_url: str = Field(min_length=1, max_length=512)
+    api_key: SecretStr = Field(min_length=1, max_length=4096, repr=False)
+
+
+class ModelConnectionResponse(ModelSchema):
+    configured: bool
+    model_name: str
+    base_url: str
+
+
 class ModelProfileUpdateRequest(ModelProfileCreateRequest):
     pass
 
@@ -39,6 +51,7 @@ class ModelDeleteResponse(ModelSchema):
 
 
 class ModelControlPlaneResponse(ModelSchema):
+    evaluation_connection_model: str | None = None
     schema_version: Literal[1] = 1
     catalog_hash: str
     # 公开配置状态不包含 API Key 原值，管理员界面也只接收此布尔标志。

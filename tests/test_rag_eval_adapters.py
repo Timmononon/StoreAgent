@@ -122,6 +122,76 @@ def test_projection_hashes_text_when_manifest_content_hash_is_invalid():
     )
 
 
+def test_identical_passages_in_distinct_documents_preserve_sources_without_double_credit():
+    from backend.evaluation.rag import (
+        RagEvalGatePolicy,
+        RagGoldChunk,
+        RagGoldDocument,
+        dataset_fingerprint,
+        evaluate_rag,
+    )
+
+    digest = "a" * 64
+    case = _case().model_copy(
+        update={
+            "gold_documents": (
+                RagGoldDocument(canonical_name="a.html"),
+                RagGoldDocument(canonical_name="b.html"),
+            ),
+            "gold_chunks": (RagGoldChunk(content_sha256=digest),),
+        }
+    )
+    result = {
+        "rag_trace": {
+            "retrieved_chunks": [
+                {
+                    "chunk_id": "version-a::chunk",
+                    "document_version_id": "version-a",
+                    "content_hash": digest,
+                    "filename": "a.html",
+                },
+                {
+                    "chunk_id": "version-b::chunk",
+                    "document_version_id": "version-b",
+                    "content_hash": digest,
+                    "filename": "b.html",
+                },
+            ]
+        }
+    }
+    observation = observation_from_rag_results(
+        case, initial=result, final=result, duration_ms=1
+    )
+    assert len(observation.retrieved_chunks) == 2
+    dataset = RagEvalDataset(name="shared_passages", cases=(case,))
+    report = evaluate_rag(
+        dataset,
+        RagEvalObservationBundle(
+            dataset_fingerprint=dataset_fingerprint(dataset),
+            observations=(observation,),
+        ),
+        RagEvalGatePolicy(k_values=(1, 2)),
+    )
+    assert report.cases[0].metrics["document_recall_at_2"] == 1
+    assert report.cases[0].metrics["recall_at_2"] == 1
+    assert report.cases[0].metrics["precision_at_2"] == 0.5
+
+
+def test_hash_only_duplicates_still_reject_ambiguous_rankings():
+    from pydantic import ValidationError
+    from backend.evaluation.rag import RagEvalObservation
+
+    with pytest.raises(ValidationError, match="content hashes"):
+        RagEvalObservation(
+            case_id="duplicate_hash",
+            duration_ms=1,
+            retrieved_chunks=(
+                {"rank": 1, "content_sha256": "a" * 64},
+                {"rank": 2, "content_sha256": "a" * 64},
+            ),
+        )
+
+
 def test_projection_rejects_versioned_chunk_without_manifest_hash():
     case = _case()
     result = {
@@ -276,10 +346,10 @@ def test_prediction_adapter_rejects_another_dataset(tmp_path):
 
 def test_live_adapter_rejects_non_finite_timeout_without_importing_production_rag():
     with pytest.raises(ValueError, match="finite"):
-        LiveRagEvalAdapter(timeout_seconds=float("inf"))
+        LiveRagEvalAdapter(owner_id=1, timeout_seconds=float("inf"))
 
     with pytest.raises(ValueError, match="expected_index_id"):
-        LiveRagEvalAdapter(expected_index_id=" ")
+        LiveRagEvalAdapter(owner_id=1, expected_index_id=" ")
 
 
 def _install_live_modules(monkeypatch, *, runtime, run_graph):
@@ -337,7 +407,9 @@ def test_live_adapter_wraps_start_failure(monkeypatch):
     )
 
     with pytest.raises(RagEvalExecutionError, match="could not start"):
-        LiveRagEvalAdapter().execute(RagEvalDataset(name="dataset", cases=(_case(),)))
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(RagEvalDataset(name="dataset", cases=(_case(),)))
 
 
 def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypatch):
@@ -370,7 +442,9 @@ def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypa
     dataset = RagEvalDataset(name="dataset", cases=(_case(),))
 
     with pytest.raises(RagEvalExecutionError, match="could not close"):
-        LiveRagEvalAdapter().execute(dataset)
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(dataset)
 
     _install_live_modules(
         monkeypatch,
@@ -380,7 +454,9 @@ def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypa
         ),
     )
     with pytest.raises(RagEvalExecutionError, match="case case_1") as raised:
-        LiveRagEvalAdapter().execute(dataset)
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(dataset)
     assert any("also failed while closing" in note for note in raised.value.__notes__)
 
 
@@ -424,7 +500,9 @@ def test_live_adapter_rejects_catalog_index_changes_between_cases(monkeypatch):
     dataset = RagEvalDataset(name="dataset", cases=(first, second))
 
     with pytest.raises(RagEvalExecutionError, match="index changed"):
-        LiveRagEvalAdapter(expected_index_id="catalog-index-v1").execute(dataset)
+        LiveRagEvalAdapter(owner_id=1, expected_index_id="catalog-index-v1").execute(
+            dataset
+        )
 
 
 def test_rag_source_fingerprint_is_stable_and_content_addressed():
@@ -437,7 +515,14 @@ def test_rag_source_fingerprint_is_stable_and_content_addressed():
 
 
 @pytest.mark.parametrize(
-    "relative", ["agent/models.py", "agent/deepseek.py", "evaluation/runtime.py"]
+    "relative",
+    [
+        "agent/models.py",
+        "agent/deepseek.py",
+        "model_control/connections.py",
+        "evaluation/runtime.py",
+        "rag/ranking.py",
+    ],
 )
 def test_rag_source_fingerprint_tracks_model_and_judge_changes(tmp_path, relative):
     shutil.copytree(
@@ -525,6 +610,7 @@ def test_live_profile_uses_catalog_snapshot_as_effective_index(monkeypatch):
     )
 
     profile = live_rag_profile_snapshot(
+        owner_id=1,
         profile_id="release",
         index_id="catalog-index-v2",
     )
@@ -538,7 +624,9 @@ def test_live_profile_uses_catalog_snapshot_as_effective_index(monkeypatch):
     assert profile["retrieval"]["target_count"] == 2
 
     with pytest.raises(RagEvalExecutionError, match="effective RAG index"):
-        live_rag_profile_snapshot(profile_id="release", index_id="stale-index")
+        live_rag_profile_snapshot(
+            owner_id=1, profile_id="release", index_id="stale-index"
+        )
 
 
 def test_corpus_and_profile_fingerprints_change_with_identity(tmp_path):

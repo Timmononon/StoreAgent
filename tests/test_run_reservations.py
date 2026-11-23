@@ -20,7 +20,7 @@ class RunReservationTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
         with self.Session.begin() as db:
-            db.add(User(username="alice", password_hash="hash", role="user"))
+            db.add(User(username="alice"))
         self.repository = RunRepository(self.Session)
 
     def tearDown(self):
@@ -28,7 +28,7 @@ class RunReservationTests(unittest.TestCase):
 
     def reserve(self, key: str, message: str = "hello", **kwargs):
         return self.repository.reserve(
-            username="alice",
+            actor_id=1,
             thread_id=kwargs.pop("thread_id", "thread-1"),
             message=message,
             idempotency_key=key,

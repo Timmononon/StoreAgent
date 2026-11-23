@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +10,7 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
+from backend.documents.ownership import default_library_name
 from backend.core.errors import AppError, ErrorCode
 from backend.core.settings import get_settings
 from backend.documents.catalog import (
@@ -23,6 +24,7 @@ from backend.documents.catalog import (
     ManifestEntry,
     PublicationResult,
     UploadReservation,
+    UploadCandidate,
 )
 from backend.indexing.document_loader import DocumentArtifactMetadata, DocumentLoader
 from backend.indexing.milvus_client import MilvusSettings
@@ -87,10 +89,7 @@ class DocumentPublicationConfig:
         )[:160]
         return cls(
             tenant_id=os.getenv("DEFAULT_TENANT_ID", "default").strip() or "default",
-            knowledge_base_name=(
-                os.getenv("DEFAULT_KNOWLEDGE_BASE_NAME", "默认知识库").strip()
-                or "默认知识库"
-            ),
+            knowledge_base_name=default_library_name(),
             parser_version=(
                 os.getenv("DOCUMENT_PARSER_VERSION", "document-loader-v2").strip()
                 or "document-loader-v2"
@@ -223,6 +222,40 @@ class DocumentPublication:
         if reservation.version.source_object_key != stored_upload.object_key:
             self._discard_upload(stored_upload)
         return reservation
+
+    def submit_batch(
+        self, uploads: Sequence[StoredUpload], owner_id: int
+    ) -> tuple[UploadReservation, ...]:
+        """Submit up to 100 Jobs atomically, retaining objects on uncertain failure."""
+        if not 1 <= len(uploads) <= 100:
+            raise ValueError("upload batch must contain 1 to 100 documents")
+        knowledge_base = self.catalog.ensure_knowledge_base(
+            tenant_id=self.config.tenant_id,
+            owner_id=owner_id,
+            name=self.config.knowledge_base_name,
+        )
+        reservations = self.catalog.reserve_uploads(
+            tenant_id=self.config.tenant_id,
+            knowledge_base_id=knowledge_base.id,
+            owner_id=owner_id,
+            uploads=tuple(
+                UploadCandidate(
+                    canonical_name=item.original_name,
+                    content_sha256=item.content_sha256,
+                    source_object_key=item.object_key,
+                    media_type=item.media_type,
+                    size_bytes=item.size_bytes,
+                )
+                for item in uploads
+            ),
+            processing_profile=self.config.build_profile,
+            vector_collection=self.config.vector_collection,
+            max_attempts=self.config.max_attempts,
+        )
+        for upload, reservation in zip(uploads, reservations, strict=True):
+            if reservation.version.source_object_key != upload.object_key:
+                self._discard_upload(upload)
+        return reservations
 
     def _discard_upload(self, stored_upload: StoredUpload) -> None:
         root = self.config.upload_dir.resolve()
@@ -1045,19 +1078,16 @@ class DocumentPublication:
     def retire(
         self,
         canonical_name: str,
+        *,
+        owner_id: int,
+        document_id: str | None = None,
     ) -> DocumentRetirementOutcome:
         retirement_job_id = f"retire_{uuid4().hex}"
-        document = self._find_document(canonical_name)
-        if document is None:
-            raise AppError(
-                ErrorCode.NOT_FOUND,
-                "文档不存在",
-                status_code=404,
-            )
         try:
             result = self.catalog.retire(
                 tenant_id=self.config.tenant_id,
-                knowledge_base_id=document.knowledge_base_id,
+                owner_id=owner_id,
+                document_id=document_id,
                 canonical_name=canonical_name,
                 retirement_job_id=retirement_job_id,
             )
@@ -1075,22 +1105,15 @@ class DocumentPublication:
                 },
                 stage="document_catalog",
             ) from exc
-        if not result.found:
+        if not result.found or result.document_id is None:
             raise AppError(
                 ErrorCode.NOT_FOUND,
                 "文档不存在",
                 status_code=404,
             )
-        document = self._find_document(canonical_name)
-        if document is None:
-            raise AppError(
-                ErrorCode.CONFLICT,
-                "目录删除结果缺少文档 scope",
-                status_code=409,
-            )
         return DocumentRetirementOutcome(
-            document_id=document.id,
-            canonical_name=document.canonical_name,
+            document_id=result.document_id,
+            canonical_name=result.canonical_name,
             chunks_deleted=0,
             cleanup_required=bool(result.cleanup_versions),
             cleanup_error_code=None,
@@ -1098,33 +1121,21 @@ class DocumentPublication:
             retirement_job_id=retirement_job_id,
         )
 
-    def _find_document(self, canonical_name: str) -> DocumentRecord | None:
-        offset = 0
-        while True:
-            documents = self.catalog.list_documents(
-                tenant_id=self.config.tenant_id,
-                include_deleted=True,
-                limit=1000,
-                offset=offset,
-            )
-            match = next(
-                (item for item in documents if item.canonical_name == canonical_name),
-                None,
-            )
-            if match is not None or len(documents) < 1000:
-                return match
-            offset += len(documents)
-
-    def get_job_view(self, job_id: str) -> dict[str, Any]:
+    def get_job_view(self, job_id: str, *, owner_id: int) -> dict[str, Any]:
         return index_job_view(
-            self.catalog.get_job(job_id=job_id, tenant_id=self.config.tenant_id)
+            self.catalog.get_job(
+                job_id=job_id, tenant_id=self.config.tenant_id, owner_id=owner_id
+            )
         )
 
-    def list_job_views(self, *, limit: int = 100) -> list[dict[str, Any]]:
+    def list_job_views(
+        self, *, owner_id: int, limit: int = 100
+    ) -> list[dict[str, Any]]:
         return [
             index_job_view(job)
             for job in self.catalog.list_jobs(
                 tenant_id=self.config.tenant_id,
+                owner_id=owner_id,
                 limit=limit,
                 offset=0,
             )

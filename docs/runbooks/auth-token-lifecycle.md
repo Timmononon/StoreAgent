@@ -1,14 +1,14 @@
 # 浏览器认证与 Refresh Ledger 运维
 
-本 Runbook 负责 ADR-0022 的部署与运行知识：浏览器 Access/Refresh Token 生命周期、auth HTTP
-入口保护、PostgreSQL refresh ledger 保留/清理，以及生产 Secret 与可信代理前提。
+本 Runbook 负责 ADR-0022 / ADR-0027 的部署与运行知识：浏览器 Access/Refresh Token 生命周期、auth HTTP
+入口保护、MySQL refresh ledger 保留/清理，以及生产 Secret 与可信代理前提。
 
 ## 浏览器不变量
 
 - Access Token 只存在于当前页面 JavaScript 内存，通过 `Authorization: Bearer` 发送；不得写入
   `localStorage`、`sessionStorage`、IndexedDB、URL 或 Cookie。
 - Opaque Refresh Token 只由 HttpOnly、`Path=/auth` Cookie 承载；响应 JSON 不返回 raw token，
-  PostgreSQL 只保存 SHA-256 hash。
+  MySQL 只保存 SHA-256 hash。
 - 同一标签页 refresh 使用共享 promise。支持 Web Locks 的浏览器还用
   `supermew-auth-refresh-v1` 串行化跨标签页轮换；获得锁后必须重检本标签页 generation 与
   revocation tombstone。
@@ -70,13 +70,13 @@ token。服务端先判断 `expires_at` 再判断 `revoked_at`；过期 token �
 所有在线生命周期写路径统一按以下顺序获取数据库锁：
 
 ```text
-User row FOR UPDATE
-  → RefreshToken row FOR UPDATE / insert / user-scoped revoke
+accounts row FOR UPDATE
+  → refresh_sessions row FOR UPDATE / insert / user-scoped revoke
 ```
 
 rotate/logout 可先无锁读取 token hash 对应的 user_id，只用于定位 User；随后仍必须先锁 User、
 再锁 RefreshToken。issue、rotate、logout 与 logout-all 都遵守该顺序，禁止新增相反锁序。
-PostgreSQL 集成测试负责证明 rotate/replay/logout-all 多实例并发不会留下活跃 token 或形成死锁。
+MySQL 集成测试负责证明 rotate/replay/logout-all 多实例并发不会留下活跃 token 或形成死锁。
 
 ## 旧密码哈希迁移
 
@@ -89,7 +89,7 @@ PostgreSQL 集成测试负责证明 rotate/replay/logout-all 多实例并发不�
 
 ```sql
 SELECT count(*)
-FROM users
+FROM accounts
 WHERE password_hash NOT LIKE 'pbkdf2_sha256$%';
 ```
 
@@ -98,36 +98,7 @@ WHERE password_hash NOT LIKE 'pbkdf2_sha256$%';
 
 ## Ledger 保留与清理
 
-`AUTH_REFRESH_LEDGER_RETENTION_DAYS` 默认 30。清理 cutoff 是：
-
-```text
-RefreshToken.expires_at <= 当前时间 - retention days
-```
-
-因此任何记录都不得在 `expires_at` 前删除；自然过期后仍完整保留 retention window，只用于
-forensic/audit evidence 与运维诊断，不再参与用户级 replay 撤销。API refresh/login/logout 热
-路径不执行清理，部署方必须使用独立 scheduler 调用：
-
-```bash
-uv run --no-sync python -m backend.auth.cleanup
-```
-
-安装项目后也可使用 console entry point：
-
-```bash
-storeagent-auth-cleanup
-```
-
-命令参数：
-
-```text
---batch-size    单批上限，默认 1000
---max-batches   单次运行批次数上限，默认 100
-```
-
-命令没有 dry-run，只删除超过自然过期时间与保留窗口的记录；每批独立提交，最终输出
-`purged_refresh_tokens=<count>`。调度频率、失败重试、运行日志与告警属于部署 supervisor 的独立
-责任，不能假设 API 或 Index Job worker 会代为执行。
+Spring 定时任务每天 03:15 UTC 清理超过自然过期时间与配置保留窗口的会话哈希。MySQL 的 `refresh_sessions` 作为唯一账本。轮换与撤销先锁 `accounts` 再锁该用户的会话，在同一事务内提交。
 
 ## 生产检查清单
 
@@ -147,25 +118,4 @@ storeagent-auth-cleanup
 
 ## 验证
 
-```bash
-uv run --no-sync pytest -q \
-  tests/test_auth_routes.py \
-  tests/test_auth_http.py \
-  tests/test_auth_token_lifecycle.py \
-  tests/test_auth_cleanup.py \
-  tests/test_auth_rate_limit.py \
-  tests/test_rate_limit_http.py \
-  tests/test_rate_limit_app_integration.py \
-  tests/test_security_headers.py \
-  tests/test_settings_security.py
-```
-
-真实 PostgreSQL 并发锁序测试需要专用临时数据库：
-
-```bash
-AUTH_POSTGRES_TEST_URL=<专用 PostgreSQL DSN> \
-  uv run --no-sync pytest -q tests/test_auth_postgres_integration.py
-```
-
-前端在 `frontend/` 中运行 `npm run test:unit`，并确认 Web Locks、generation/tombstone、主体一致、
-旧 401 不跨账号重试和失败 logout 跨刷新恢复场景均通过。
+运行 `mvn -f identity/pom.xml test`。MySQL 并发、清理和浏览器入口用例使用专用测试 schema `storeagent_identity_test`。前端运行 `npm run test:unit` 检查刷新与退出。服务端导入、备份、账号归属与部署验收见 [Spring 主后端部署](spring-identity.md)。

@@ -10,12 +10,6 @@ def test_application_exposes_only_canonical_interfaces() -> None:
     app = FastAPI()
     app.include_router(router)
     assert set(app.openapi()["paths"]) == {
-        "/auth/login",
-        "/auth/logout",
-        "/auth/logout-all",
-        "/auth/me",
-        "/auth/refresh",
-        "/auth/register",
         "/documents",
         "/documents/delete/async/{filename}",
         "/documents/delete/jobs",
@@ -36,6 +30,7 @@ def test_application_exposes_only_canonical_interfaces() -> None:
         "/v1/models",
         "/v1/models/assignments/{role}",
         "/v1/models/{profile_id}",
+        "/v1/models/{scope}/connection",
         "/v1/rag-evaluations/datasets",
         "/v1/rag-evaluations/datasets/{dataset_id}",
         "/v1/rag-evaluations/jobs",

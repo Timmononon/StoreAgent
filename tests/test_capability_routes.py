@@ -147,6 +147,7 @@ def _app(
     )
     if authenticated:
         app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=1,
             username="admin",
             role=role,
         )

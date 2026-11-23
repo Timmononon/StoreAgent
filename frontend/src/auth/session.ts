@@ -149,6 +149,10 @@ export function getAuthSession(): AuthSession | null {
   return currentSession;
 }
 
+export function isCurrentPrincipal(session: AuthSession | null): boolean {
+  return session?.username === currentSession?.username && session?.role === currentSession?.role;
+}
+
 export function installAuthSession(value: unknown): AuthSession {
   const session = parseAuthSession(value);
   sessionGeneration += 1;

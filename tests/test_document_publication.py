@@ -642,12 +642,17 @@ def test_explicit_retire_requests_immediate_cleanup(tmp_path):
 
         def retire(self, **kwargs):
             self.retire_calls.append(kwargs)
-            return SimpleNamespace(found=True, cleanup_versions=(version,))
+            return SimpleNamespace(
+                found=True,
+                document_id=document.id,
+                canonical_name=document.canonical_name,
+                cleanup_versions=(version,),
+            )
 
     catalog = RetirementCatalog()
     publication = _publication(tmp_path, catalog=catalog)
 
-    outcome = publication.retire("guide.pdf")
+    outcome = publication.retire("guide.pdf", owner_id=1)
 
     assert outcome.cleanup_required is True
     assert "cleanup_grace" not in catalog.retire_calls[0]
@@ -660,12 +665,13 @@ def test_retire_unknown_document_fails_without_creating_catalog_state(tmp_path):
             return []
 
         def retire(self, **_kwargs):
-            raise AssertionError("unknown document must fail before catalog mutation")
+            assert _kwargs["owner_id"] == 1
+            return SimpleNamespace(found=False, document_id=None)
 
     publication = _publication(tmp_path, catalog=EmptyCatalog())
 
     with pytest.raises(AppError) as raised:
-        publication.retire("missing.pdf")
+        publication.retire("missing.pdf", owner_id=1)
 
     assert raised.value.code == ErrorCode.NOT_FOUND
 

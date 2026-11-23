@@ -6,7 +6,13 @@ from backend.tools.knowledge import _render_rag_result
 from test_rag_short_circuit import FakeStructuredModel, _doc, _meta, load_pipeline
 
 
+from tests.support import personal_rag_request
+
+
 class RagClarificationBoundsTests(unittest.TestCase):
+    def setUp(self):
+        self.context_id = self.enterContext(personal_rag_request())
+
     def pipeline(self, grades, *, complex_question=False):
         calls = {"retrieve": [], "prompts": []}
 
@@ -47,7 +53,11 @@ class RagClarificationBoundsTests(unittest.TestCase):
             [self.grade(slot="初始化稳定性的实验证据", ambiguity="none")]
         )
         result = pipeline.checkpointless_rag_graph.invoke(
-            pipeline._initial_state("HMM要做多seed吗？", tenant_id="tenant-a")
+            pipeline._initial_state(
+                "HMM要做多seed吗？",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
+            )
         )
         self.assertEqual(2, len(calls["retrieve"]))
         self.assertEqual("answer", result["route"])
@@ -62,7 +72,9 @@ class RagClarificationBoundsTests(unittest.TestCase):
         pipeline, calls = self.pipeline([self.grade()], complex_question=True)
         result = pipeline.checkpointless_rag_graph.invoke(
             pipeline._initial_state(
-                "请综合说明 HMM 的初始化方法及其稳定性评价", tenant_id="tenant-a"
+                "请综合说明 HMM 的初始化方法及其稳定性评价",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
             )
         )
         self.assertEqual(2, len(calls["retrieve"]))
@@ -73,7 +85,11 @@ class RagClarificationBoundsTests(unittest.TestCase):
     def test_durable_resume_does_not_repeat_the_same_missing_slot(self):
         pipeline, _ = self.pipeline([self.grade()])
         paused = pipeline.checkpointless_rag_graph.invoke(
-            pipeline._initial_state("这个工具的 HMM 怎么训练？", tenant_id="tenant-a")
+            pipeline._initial_state(
+                "这个工具的 HMM 怎么训练？",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
+            )
         )
         self.assertEqual("clarify", paused["route"])
         resumed = pipeline.resume_rag_state(_compact_hitl_state(paused), "GLHMM")
@@ -89,7 +105,11 @@ class RagClarificationBoundsTests(unittest.TestCase):
             [self.grade(slot=slot) for slot in ("工具包", "版本", "稳定性指标")]
         )
         state = pipeline.checkpointless_rag_graph.invoke(
-            pipeline._initial_state("这个工具的 HMM 怎么训练？", tenant_id="tenant-a")
+            pipeline._initial_state(
+                "这个工具的 HMM 怎么训练？",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
+            )
         )
         state = pipeline.resume_rag_state(_compact_hitl_state(state), "GLHMM")
         self.assertEqual("clarify", state["route"])
@@ -109,7 +129,11 @@ class RagClarificationBoundsTests(unittest.TestCase):
                     [self.grade(slot="工具包"), self.grade(slot="版本")]
                 )
                 state = pipeline.checkpointless_rag_graph.invoke(
-                    pipeline._initial_state("HMM 的配置？", tenant_id="tenant-a")
+                    pipeline._initial_state(
+                        "HMM 的配置？",
+                        tenant_id="tenant-a",
+                        runtime_context_id=self.context_id,
+                    )
                 )
                 state = pipeline.resume_rag_state(_compact_hitl_state(state), answer)
                 self.assertEqual("answer", state["route"])
@@ -123,14 +147,18 @@ class RagClarificationBoundsTests(unittest.TestCase):
     ):
         pipeline, _ = self.pipeline([self.grade(answerability="none")])
         state = pipeline.checkpointless_rag_graph.invoke(
-            pipeline._initial_state("它的具体结论？", tenant_id="tenant-a")
+            pipeline._initial_state(
+                "它的具体结论？",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
+            )
         )
         state = pipeline.resume_rag_state(_compact_hitl_state(state), "GLHMM")
         self.assertEqual("insufficient_evidence", state["route"])
         self.assertEqual("INSUFFICIENT_EVIDENCE", state["retrieval_outcome"])
         self.assertFalse(state["docs"])
         ctx = RunRequestContext.for_sync(
-            user_id="alice", thread_id="test", tenant_id="tenant-a"
+            owner_id=7, user_id="alice", thread_id="test", tenant_id="tenant-a"
         )
         try:
             rendered = _render_rag_result(ctx, state)
@@ -144,7 +172,9 @@ class RagClarificationBoundsTests(unittest.TestCase):
         pipeline, _ = self.pipeline(
             [self.grade(answerability="sufficient", ambiguity="multiple_candidates")]
         )
-        state = pipeline._initial_state("这个型号的参数？", tenant_id="tenant-a")
+        state = pipeline._initial_state(
+            "这个型号的参数？", tenant_id="tenant-a", runtime_context_id=self.context_id
+        )
         state["hitl_answers"] = ["产品线 A", "当前版本"]
         state = pipeline.resume_rag_state(_compact_hitl_state(state), "生产型号")
         self.assertEqual("answer", state["route"])
@@ -157,7 +187,9 @@ class RagClarificationBoundsTests(unittest.TestCase):
         )
         state = pipeline.checkpointless_rag_graph.invoke(
             pipeline._initial_state(
-                "请说明 HMM 初始化及稳定性的量化结果", tenant_id="tenant-a"
+                "请说明 HMM 初始化及稳定性的量化结果",
+                tenant_id="tenant-a",
+                runtime_context_id=self.context_id,
             )
         )
         self.assertEqual("insufficient_evidence", state["route"])
@@ -166,7 +198,7 @@ class RagClarificationBoundsTests(unittest.TestCase):
 
     def test_no_evidence_with_a_provider_failure_still_discloses_the_failure(self):
         ctx = RunRequestContext.for_sync(
-            user_id="alice", thread_id="test", tenant_id="tenant-a"
+            owner_id=7, user_id="alice", thread_id="test", tenant_id="tenant-a"
         )
         try:
             rendered = _render_rag_result(

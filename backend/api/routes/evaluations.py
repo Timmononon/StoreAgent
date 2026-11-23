@@ -3,8 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, status
 from starlette.concurrency import run_in_threadpool
 
-from backend.core.errors import AppError, ErrorCode
-from backend.db.models import User
+from backend.auth.principal import Principal
 from backend.evaluation.contracts import (
     RagEvaluationCaseRecord,
     RagEvaluationDatasetRecord,
@@ -15,7 +14,7 @@ from backend.evaluation.service import (
     RagEvaluationService,
     rag_evaluation_service,
 )
-from backend.infra.auth import get_current_user
+from backend.infra.auth import require_admin
 from backend.schemas.evaluations import (
     EvaluationModelSummary,
     RagEvaluationCaseResponse,
@@ -29,22 +28,15 @@ from backend.schemas.evaluations import (
 )
 
 
-router = APIRouter(prefix="/v1/rag-evaluations", tags=["rag-evaluations"])
+router = APIRouter(
+    prefix="/v1/rag-evaluations",
+    tags=["rag-evaluations"],
+    dependencies=[Depends(require_admin)],
+)
 
 
 def get_rag_evaluation_service() -> RagEvaluationService:
     return rag_evaluation_service
-
-
-def _require_admin(user: User) -> None:
-    if user.role != "admin":
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "只有管理员可以使用 RAG 评估工作台。",
-            status_code=403,
-            category="evaluation",
-            stage="authorization",
-        )
 
 
 def _dataset_response(
@@ -79,6 +71,7 @@ def _job_response(record: RagEvaluationJobRecord) -> RagEvaluationJobResponse:
         progress=record.completed_cases / record.total_cases,
         gate_policy=record.gate_policy,
         model_catalog_hash=record.model_catalog_hash,
+        experiment=record.experiment,
         models=models,
         owner_worker_id=record.owner_worker_id,
         lease_expires_at=record.lease_expires_at,
@@ -103,10 +96,8 @@ def _case_response(record: RagEvaluationCaseRecord) -> RagEvaluationCaseResponse
 @router.get("/datasets", response_model=RagEvaluationDatasetsResponse)
 async def list_datasets(
     limit: int = Query(default=100, ge=1, le=500),
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationDatasetsResponse:
-    _require_admin(current_user)
     records = await run_in_threadpool(service.list_datasets, limit=limit)
     return RagEvaluationDatasetsResponse(
         datasets=tuple(_dataset_response(record) for record in records)
@@ -120,10 +111,9 @@ async def list_datasets(
 )
 async def create_dataset(
     request: RagEvaluationDatasetCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(require_admin),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationDatasetResponse:
-    _require_admin(current_user)
     record = await run_in_threadpool(
         service.create_dataset,
         username=current_user.username,
@@ -138,10 +128,8 @@ async def create_dataset(
 )
 async def get_dataset(
     dataset_id: str,
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationDatasetResponse:
-    _require_admin(current_user)
     return _dataset_response(await run_in_threadpool(service.get_dataset, dataset_id))
 
 
@@ -149,10 +137,8 @@ async def get_dataset(
 async def list_jobs(
     job_status: RagEvaluationJobStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=100, ge=1, le=500),
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationJobsResponse:
-    _require_admin(current_user)
     records = await run_in_threadpool(
         service.list_jobs,
         status=job_status,
@@ -170,16 +156,16 @@ async def list_jobs(
 )
 async def create_job(
     request: RagEvaluationJobCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(require_admin),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationJobResponse:
-    _require_admin(current_user)
     record = await run_in_threadpool(
         service.create_job,
         username=current_user.username,
         dataset_id=request.dataset_id,
         gate_policy=request.gate_policy,
         baseline_job_id=request.baseline_job_id,
+        experiment=request.experiment,
     )
     return _job_response(record)
 
@@ -187,10 +173,8 @@ async def create_job(
 @router.get("/jobs/{job_id}", response_model=RagEvaluationJobResponse)
 async def get_job(
     job_id: str,
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationJobResponse:
-    _require_admin(current_user)
     return _job_response(await run_in_threadpool(service.get_job, job_id))
 
 
@@ -200,10 +184,8 @@ async def get_job(
 )
 async def list_cases(
     job_id: str,
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationCasesResponse:
-    _require_admin(current_user)
     records = await run_in_threadpool(service.list_cases, job_id)
     return RagEvaluationCasesResponse(
         cases=tuple(_case_response(record) for record in records)
@@ -216,10 +198,8 @@ async def list_cases(
 )
 async def cancel_job(
     job_id: str,
-    current_user: User = Depends(get_current_user),
     service: RagEvaluationService = Depends(get_rag_evaluation_service),
 ) -> RagEvaluationJobResponse:
-    _require_admin(current_user)
     return _job_response(await run_in_threadpool(service.cancel_job, job_id))
 
 

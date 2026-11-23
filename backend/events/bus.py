@@ -57,13 +57,13 @@ class PersistentEventBus:
     async def subscribe(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         after: int = 0,
         heartbeat_seconds: float | None = None,
     ) -> AsyncIterator[RunEventV1 | None]:
         await asyncio.to_thread(
-            self.journal.assert_access, username=username, run_id=run_id
+            self.journal.assert_access, actor_id=actor_id, run_id=run_id
         )
         settings = get_settings().runs
         heartbeat = heartbeat_seconds or settings.heartbeat_seconds
@@ -73,7 +73,7 @@ class PersistentEventBus:
         heartbeat_deadline = loop.time() + heartbeat
 
         while True:
-            # 通知只用于唤醒；每轮仍从 Journal 按游标读取权威事件。
+            # Redis 通知只用于唤醒，每轮仍按游标从 Journal 读取事件。
             events = await asyncio.to_thread(
                 self.journal.read_after,
                 run_id=run_id,

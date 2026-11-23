@@ -148,7 +148,7 @@ const statusIcon = computed(() => {
 
 const onDelete = async () => {
   try {
-    await documentStore.deleteDocument(props.doc.filename);
+    await documentStore.deleteDocument(props.doc.filename, props.doc.document_id);
   } catch (error: any) {
     alert(error.message);
   }

@@ -29,7 +29,7 @@ def capability_control():
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with factory.begin() as db:
-        db.add(User(username="admin", password_hash="hash", role="admin"))
+        db.add(User(username="admin"))
     settings = get_settings().model_copy(
         update={
             "storage": StorageSettings(

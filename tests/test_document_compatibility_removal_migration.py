@@ -105,7 +105,7 @@ class DocumentCompatibilityRemovalMigrationTests(unittest.TestCase):
                 )
             engine.dispose()
 
-            command.upgrade(config, "head")
+            command.upgrade(config, "0019_rag_experiments")
             engine = create_engine(url)
             inspector = inspect(engine)
             self.assertNotIn("document_catalog_states", inspector.get_table_names())

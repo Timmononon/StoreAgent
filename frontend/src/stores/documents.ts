@@ -71,6 +71,7 @@ const latestJobsByKey = <T extends { job_id: string; updated_at?: string; create
 
 export const useDocumentStore = defineStore('documents', {
   state: () => ({
+    generation: 0,
     documents: [] as DocumentItem[],
     documentsLoading: false,
     workspaceNotice: '',
@@ -86,6 +87,14 @@ export const useDocumentStore = defineStore('documents', {
   }),
 
   actions: {
+    resetForAccount() {
+      const next = this.generation + 1;
+      this.stopUploadJobPolling();
+      this.stopAllDeleteJobPolling();
+      this.$reset();
+      this.generation = next;
+    },
+
     createUploadSteps(): UploadStep[] {
       return [
         { key: 'upload', label: '文档上传', percent: 0, status: 'pending', message: '' },
@@ -146,6 +155,7 @@ export const useDocumentStore = defineStore('documents', {
         if (!job || job.status === 'failed') return;
         const exists = merged.some((doc) => doc.filename === filename);
         if (!exists) {
+          // 列表暂时缺少正在删除的文件时，保留已有条目以展示清理进度。
           const currentDoc = this.documents.find((doc) => doc.filename === filename);
           if (currentDoc) {
             merged.push(currentDoc);
@@ -156,27 +166,33 @@ export const useDocumentStore = defineStore('documents', {
     },
 
     async loadDocuments() {
+      const generation = this.generation;
       this.documentsLoading = true;
       this.workspaceNotice = '';
       try {
         const response = await api.get('/documents');
+        if (generation !== this.generation) return;
         this.documents = this.mergeDocumentsWithActiveDeletes(response.data.documents || []);
       } catch (error: any) {
+        if (generation !== this.generation) return;
         const errMsg = error.response?.data?.detail || error.message || '加载文档列表失败';
         throw new Error(errMsg);
       } finally {
-        this.documentsLoading = false;
+        if (generation === this.generation) this.documentsLoading = false;
       }
     },
 
     async initializeDocumentWorkspace() {
+      const generation = this.generation;
       const initialResults = await Promise.allSettled([
         this.loadDocuments(),
         this.restoreDurableUploadJob(),
       ]);
       // Retirement fencing compares the durable operation time with the current
       // catalog version, so restore it only after the latest document list settles.
+      if (generation !== this.generation) return;
       const deleteResults = await Promise.allSettled([this.restoreDurableDeleteJobs()]);
+      if (generation !== this.generation) return;
       const results = [...initialResults, ...deleteResults];
       const rejected = results.find(
         (result): result is PromiseRejectedResult => result.status === 'rejected'
@@ -188,7 +204,9 @@ export const useDocumentStore = defineStore('documents', {
     },
 
     async restoreDurableUploadJob() {
+      const generation = this.generation;
       const response = await api.get('/documents/upload/jobs');
+      if (generation !== this.generation) return;
       const jobs = Array.isArray(response.data) ? (response.data as UploadJob[]) : [];
       const latestPerDocument = latestJobsByKey(jobs, (job) => job.filename || job.job_id);
       const activeJob = latestPerDocument
@@ -205,7 +223,9 @@ export const useDocumentStore = defineStore('documents', {
     },
 
     async restoreDurableDeleteJobs() {
+      const generation = this.generation;
       const response = await api.get('/documents/delete/jobs');
+      if (generation !== this.generation) return;
       const jobs = Array.isArray(response.data) ? (response.data as DeleteJob[]) : [];
       const latestPerDocument = latestJobsByKey(
         jobs,
@@ -282,6 +302,7 @@ export const useDocumentStore = defineStore('documents', {
     },
 
     async uploadDocument() {
+      const generation = this.generation;
       if (!this.selectedFile) {
         throw new Error('请先选择文件');
       }
@@ -301,18 +322,20 @@ export const useDocumentStore = defineStore('documents', {
             'Content-Type': 'multipart/form-data',
           },
           onUploadProgress: (progressEvent) => {
-            if (!progressEvent.total) return;
+            if (generation !== this.generation || !progressEvent.total) return;
             const percent = Math.round((progressEvent.loaded / progressEvent.total) * 100);
             this.updateUploadStep('upload', percent, 'running', `已上传 ${percent}%`);
           },
         });
 
+        if (generation !== this.generation) return;
         const data = response.data;
         this.updateUploadStep('upload', 100, 'completed', '文档上传完成');
         this.uploadProgress = data.message;
         this.activeUploadJobId = data.job_id;
         this.startUploadJobPolling(data.job_id);
       } catch (error: any) {
+        if (generation !== this.generation) return;
         const errMsg = error.response?.data?.detail || error.message || '上传失败';
         this.updateUploadStep('upload', 100, 'failed', errMsg);
         this.uploadProgress = '上传失败：' + errMsg;
@@ -463,7 +486,8 @@ export const useDocumentStore = defineStore('documents', {
       });
     },
 
-    async deleteDocument(filename: string) {
+    async deleteDocument(filename: string, documentId?: string) {
+      const generation = this.generation;
       if (this.isDeleteActionLocked(filename)) {
         return;
       }
@@ -484,8 +508,9 @@ export const useDocumentStore = defineStore('documents', {
 
       try {
         const response = await api.delete(
-          `/documents/delete/async/${encodeURIComponent(filename)}`
+          `/documents/delete/async/${encodeURIComponent(filename)}${documentId ? '?document_id=' + encodeURIComponent(documentId) : ''}`
         );
+        if (generation !== this.generation) return;
         const data = response.data;
         this.setDeleteJob(filename, {
           jobId: data.job_id,
@@ -495,6 +520,7 @@ export const useDocumentStore = defineStore('documents', {
         });
         this.startDeleteJobPolling(filename, data.job_id);
       } catch (error: any) {
+        if (generation !== this.generation) return;
         const errMsg = error.response?.data?.detail || error.message || '删除请求失败';
         this.setDeleteJob(filename, {
           status: 'failed',
@@ -560,12 +586,14 @@ export const useDocumentStore = defineStore('documents', {
     },
 
     async finalizeDeletedDocument(filename: string) {
+      const generation = this.generation;
       this.documents = this.documents.filter((doc) => doc.filename !== filename);
       const { [filename]: _job, ...jobs } = this.deleteJobs;
       this.deleteJobs = jobs;
       try {
         await this.loadDocuments();
       } catch (error: any) {
+        if (generation !== this.generation) return;
         const detail = error?.message || '目录刷新失败';
         this.workspaceNotice = `文档已删除，但目录刷新失败：${detail}`;
       }

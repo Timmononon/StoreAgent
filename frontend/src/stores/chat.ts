@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { getAuthSession, isCurrentPrincipal } from '@/auth/session';
 import { watch, type WatchStopHandle } from 'vue';
 import { useAuthStore } from './auth';
 import { useThreadStore } from './threads';
@@ -83,7 +84,14 @@ export const useChatStore = defineStore('chat', {
     messagePagesByThread: {} as Record<string, ThreadMessagePageState>,
     userInput: '',
     activeNav: 'newChat' as
-      'newChat' | 'history' | 'settings' | 'models' | 'evaluations' | 'capabilities-admin',
+      | 'newChat'
+      | 'history'
+      | 'settings'
+      | 'personal-model'
+      | 'models'
+      | 'evaluations'
+      | 'capabilities-admin'
+      | 'users',
     threadId: '',
     isCreatingThread: false,
     loadingThreadId: '',
@@ -215,7 +223,6 @@ export const useChatStore = defineStore('chat', {
       if (messages) this.messagesByThread[threadId] = messages;
       this.threadId = threadId;
       this.messages = this.ensureThreadMessages(threadId);
-      this.activeNav = 'newChat';
       useCapabilityStore().setActiveThread(threadId || null);
     },
 
@@ -245,6 +252,17 @@ export const useChatStore = defineStore('chat', {
           skillName: message.skill_name || null,
         };
       });
+    },
+
+    async refreshHistory() {
+      const threads = useThreadStore();
+      if (threads.historyLoading) return;
+      try {
+        await threads.fetchThreads();
+        this.mergeCachedThreadsIntoHistory();
+      } catch {
+        // fetchThreads exposes the error on both the history page and the recent list.
+      }
     },
 
     mergeCachedThreadsIntoHistory() {
@@ -484,15 +502,16 @@ export const useChatStore = defineStore('chat', {
     },
 
     async loadThread(threadId: string) {
-      const threadStore = useThreadStore();
+      const session = getAuthSession();
       const cachedMessages = this.messagesByThread[threadId];
+      this.activeNav = 'newChat';
       this.setViewedThread(threadId, cachedMessages || []);
-      threadStore.showHistorySidebar = false;
       this.loadingThreadId = threadId;
       this.threadLoadError = '';
 
       try {
         const response = await getThreadMessages(threadId, { limit: 200 });
+        if (!isCurrentPrincipal(session)) return;
         const loadedMessages = this.mapServerMessages(response.messages || []);
         this.messagePagesByThread[threadId] = {
           previousCursor: response.previous_cursor,
@@ -503,18 +522,25 @@ export const useChatStore = defineStore('chat', {
         const latestRunMessage =
           messagesNewestFirst.find((message) => !message.isUser && message.runId) ||
           messagesNewestFirst.find((message) => message.runId);
-        useCapabilityStore().restoreThreadSkill(latestRunMessage?.skillName ?? null, threadId);
-        this.setViewedThread(threadId, loadedMessages);
+        const previousSkill = latestRunMessage?.skillName ?? null;
+        useCapabilityStore().restoreThreadSkill(
+          session?.role === 'admin' || previousSkill === 'knowledge-base' ? previousSkill : null,
+          threadId
+        );
+        this.messagesByThread[threadId] = loadedMessages;
+        if (this.threadId === threadId) this.messages = this.messagesByThread[threadId];
         this.mergeCachedThreadsIntoHistory();
         await this.restoreRecoverableRunsForThread(threadId);
       } catch (error) {
+        if (!isCurrentPrincipal(session) || this.threadId !== threadId) return;
         const publicError = getPublicError(error);
         this.threadLoadError = publicError.message;
         if (!cachedMessages && this.threadId === threadId) this.messages = [];
         if (cachedMessages) await this.restoreRecoverableRunsForThread(threadId);
         throw publicError;
       } finally {
-        if (this.loadingThreadId === threadId) this.loadingThreadId = '';
+        if (isCurrentPrincipal(session) && this.loadingThreadId === threadId)
+          this.loadingThreadId = '';
       }
     },
 
@@ -576,14 +602,17 @@ export const useChatStore = defineStore('chat', {
     },
 
     handleNewChat() {
+      this.resetDraft();
+      this.activeNav = 'newChat';
+    },
+
+    resetDraft() {
       this.userInput = '';
       this.threadId = '';
       this.messages = [];
-      this.activeNav = 'newChat';
       delete this.messagesByThread[''];
       delete this.messagePagesByThread[''];
       useCapabilityStore().setActiveThread(null);
-      useThreadStore().showHistorySidebar = false;
     },
 
     async handleClearChat() {

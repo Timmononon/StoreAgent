@@ -5,7 +5,8 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -16,6 +17,7 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.documents.ownership import ensure_library
 from backend.core.errors import AppError, ErrorCode
 from backend.db.models import (
     Document,
@@ -241,6 +243,15 @@ class UploadReservation:
     already_current: bool
     publication_fence: int
     expected_current_version_id: str | None
+
+
+@dataclass(frozen=True)
+class UploadCandidate:
+    canonical_name: str
+    content_sha256: str
+    source_object_key: str
+    media_type: str
+    size_bytes: int
 
 
 @dataclass(frozen=True)
@@ -695,6 +706,8 @@ class DocumentCatalog:
         tenant_id: str,
         canonical_name: str,
         knowledge_base_id: str | None,
+        owner_id: int | None = None,
+        document_id: str | None = None,
     ):
         query = db.query(Document).filter(
             Document.tenant_id == tenant_id,
@@ -702,6 +715,10 @@ class DocumentCatalog:
         )
         if knowledge_base_id is not None:
             query = query.filter(Document.knowledge_base_id == knowledge_base_id)
+        if owner_id is not None:
+            query = query.filter(Document.owner_id == owner_id)
+        if document_id is not None:
+            query = query.filter(Document.id == document_id)
         return query
 
     @classmethod
@@ -713,12 +730,16 @@ class DocumentCatalog:
         canonical_name: str,
         knowledge_base_id: str | None,
         lock: bool = False,
+        owner_id: int | None = None,
+        document_id: str | None = None,
     ) -> Document | None:
         query = cls._document_query(
             db,
             tenant_id=tenant_id,
             canonical_name=canonical_name,
             knowledge_base_id=knowledge_base_id,
+            owner_id=owner_id,
+            document_id=document_id,
         ).order_by(Document.id.asc())
         if lock:
             query = query.with_for_update()
@@ -842,6 +863,7 @@ class DocumentCatalog:
         job_id: str,
         tenant_id: str | None,
         lock: bool,
+        owner_id: int | None = None,
     ) -> tuple[IndexJob, DocumentVersion, Document, KnowledgeBase]:
         query = (
             db.query(IndexJob, DocumentVersion, Document, KnowledgeBase)
@@ -855,6 +877,8 @@ class DocumentCatalog:
         )
         if tenant_id is not None:
             query = query.filter(Document.tenant_id == tenant_id)
+        if owner_id is not None:
+            query = query.filter(Document.owner_id == owner_id)
         if lock:
             query = query.with_for_update()
         row = query.first()
@@ -872,57 +896,27 @@ class DocumentCatalog:
     ) -> KnowledgeBaseRecord:
         tenant = _required_text(tenant_id, "tenant_id", 64)
         normalized_name = _required_text(name, "name", 160)
-        for attempt in range(2):
-            db = self._session_factory()
+        with self._session_factory() as db, db.begin():
             try:
-                with db.begin():
-                    row = (
-                        db.query(KnowledgeBase)
-                        .filter(
-                            KnowledgeBase.tenant_id == tenant,
-                            KnowledgeBase.name == normalized_name,
-                        )
-                        .with_for_update()
-                        .first()
-                    )
-                    if row:
-                        if row.owner_id != owner_id:
-                            raise AppError(
-                                ErrorCode.PERMISSION_DENIED,
-                                "无权使用该知识库",
-                                status_code=403,
-                            )
-                        return self._knowledge_base_record(row)
-                    row = KnowledgeBase(
-                        id=knowledge_base_id or _new_id("kb"),
-                        tenant_id=tenant,
-                        name=normalized_name,
-                        owner_id=owner_id,
-                        status="active",
-                        catalog_revision=0,
-                    )
-                    db.add(row)
-                    db.flush()
-                    return self._knowledge_base_record(row)
+                row = ensure_library(
+                    db,
+                    tenant_id=tenant,
+                    owner_id=owner_id,
+                    name=normalized_name,
+                    knowledge_base_id=knowledge_base_id,
+                )
             except IntegrityError as exc:
-                db.rollback()
-                if attempt == 0:
-                    continue
                 raise AppError(
-                    ErrorCode.CONFLICT,
-                    "知识库并发创建冲突，请重试",
-                    status_code=409,
-                    retryable=True,
+                    ErrorCode.CONFLICT, "知识库标识冲突", status_code=409
                 ) from exc
-            finally:
-                db.close()
-        raise AssertionError("unreachable")
+            return self._knowledge_base_record(row)
 
     def find_knowledge_base(
         self,
         *,
         tenant_id: str,
         name: str,
+        owner_id: int,
     ) -> KnowledgeBaseRecord | None:
         tenant = _required_text(tenant_id, "tenant_id", 64)
         normalized_name = _required_text(name, "name", 160)
@@ -933,6 +927,7 @@ class DocumentCatalog:
                 .filter(
                     KnowledgeBase.tenant_id == tenant,
                     KnowledgeBase.name == normalized_name,
+                    KnowledgeBase.owner_id == owner_id,
                     KnowledgeBase.status == "active",
                 )
                 .first()
@@ -940,6 +935,54 @@ class DocumentCatalog:
             return self._knowledge_base_record(row) if row else None
         finally:
             db.close()
+
+    def reserve_uploads(
+        self,
+        *,
+        tenant_id: str,
+        knowledge_base_id: str,
+        owner_id: int,
+        uploads: Sequence[UploadCandidate],
+        processing_profile: BuildProfile,
+        vector_collection: str = "",
+        max_attempts: int = 3,
+    ) -> tuple[UploadReservation, ...]:
+        """Commit a bounded batch through the same version reservation rules."""
+        if not 1 <= len(uploads) <= 100:
+            raise ValueError("upload batch must contain 1 to 100 documents")
+        for attempt in range(2):
+            db = self._session_factory()
+            try:
+                with db.begin():
+                    return tuple(
+                        self.reserve_upload(
+                            tenant_id=tenant_id,
+                            knowledge_base_id=knowledge_base_id,
+                            owner_id=owner_id,
+                            canonical_name=item.canonical_name,
+                            content_sha256=item.content_sha256,
+                            source_object_key=item.source_object_key,
+                            media_type=item.media_type,
+                            size_bytes=item.size_bytes,
+                            processing_profile=processing_profile,
+                            vector_collection=vector_collection,
+                            max_attempts=max_attempts,
+                            _transaction_session=db,
+                        )
+                        for item in uploads
+                    )
+            except IntegrityError as exc:
+                if attempt == 0:
+                    continue
+                raise AppError(
+                    ErrorCode.CONFLICT,
+                    "文档批量预留冲突，请重试",
+                    status_code=409,
+                    retryable=True,
+                ) from exc
+            finally:
+                db.close()
+        raise AssertionError("unreachable")
 
     def reserve_upload(
         self,
@@ -955,6 +998,7 @@ class DocumentCatalog:
         processing_profile: BuildProfile,
         vector_collection: str = "",
         max_attempts: int = 3,
+        _transaction_session: Session | None = None,
     ) -> UploadReservation:
         tenant = _required_text(tenant_id, "tenant_id", 64)
         knowledge_base_key = _required_text(knowledge_base_id, "knowledge_base_id", 64)
@@ -981,16 +1025,22 @@ class DocumentCatalog:
             ),
         )
         collection = str(vector_collection or "").strip()[:160]
-        for attempt in range(2):
-            db = self._session_factory()
+        for attempt in range(1 if _transaction_session is not None else 2):
+            db = _transaction_session or self._session_factory()
             try:
-                with db.begin():
+                with nullcontext() if _transaction_session is not None else db.begin():
                     knowledge_base = self._knowledge_base(
                         db,
                         tenant_id=tenant,
                         knowledge_base_id=knowledge_base_key,
                         lock=True,
                     )
+                    if knowledge_base.owner_id != owner_id:
+                        raise AppError(
+                            ErrorCode.PERMISSION_DENIED,
+                            "无权写入该知识库",
+                            status_code=403,
+                        )
                     document = self._document(
                         db,
                         tenant_id=tenant,
@@ -1207,6 +1257,8 @@ class DocumentCatalog:
                         expected_current_version_id=document.current_version_id,
                     )
             except IntegrityError as exc:
+                if _transaction_session is not None:
+                    raise
                 db.rollback()
                 if attempt == 0:
                     continue
@@ -1217,7 +1269,8 @@ class DocumentCatalog:
                     retryable=True,
                 ) from exc
             finally:
-                db.close()
+                if _transaction_session is None:
+                    db.close()
         raise AssertionError("unreachable")
 
     @staticmethod
@@ -1981,6 +2034,7 @@ class DocumentCatalog:
         *,
         job_id: str,
         tenant_id: str | None = None,
+        owner_id: int | None = None,
     ) -> IndexJobRecord:
         db = self._session_factory()
         try:
@@ -1989,6 +2043,7 @@ class DocumentCatalog:
                 job_id=job_id,
                 tenant_id=tenant_id,
                 lock=False,
+                owner_id=owner_id,
             )
             return self._job_record(job, document=document)
         finally:
@@ -1998,6 +2053,7 @@ class DocumentCatalog:
         self,
         *,
         tenant_id: str,
+        owner_id: int | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[IndexJobRecord]:
@@ -2009,7 +2065,7 @@ class DocumentCatalog:
             )
         db = self._session_factory()
         try:
-            rows = (
+            query = (
                 db.query(IndexJob, Document)
                 .join(
                     DocumentVersion,
@@ -2017,7 +2073,11 @@ class DocumentCatalog:
                 )
                 .join(Document, Document.id == DocumentVersion.document_id)
                 .filter(Document.tenant_id == tenant_id)
-                .order_by(IndexJob.created_at.desc(), IndexJob.id.asc())
+            )
+            if owner_id is not None:
+                query = query.filter(Document.owner_id == owner_id)
+            rows = (
+                query.order_by(IndexJob.created_at.desc(), IndexJob.id.asc())
                 .offset(offset)
                 .limit(limit)
                 .all()
@@ -2436,6 +2496,7 @@ class DocumentCatalog:
         *,
         tenant_id: str,
         knowledge_base_id: str | None = None,
+        owner_id: int | None = None,
         include_deleted: bool = False,
         limit: int = 100,
         offset: int = 0,
@@ -2449,6 +2510,8 @@ class DocumentCatalog:
         db = self._session_factory()
         try:
             query = db.query(Document).filter(Document.tenant_id == tenant_id)
+            if owner_id is not None:
+                query = query.filter(Document.owner_id == owner_id)
             if knowledge_base_id is not None:
                 query = query.filter(Document.knowledge_base_id == knowledge_base_id)
             if not include_deleted:
@@ -2498,23 +2561,53 @@ class DocumentCatalog:
         finally:
             db.close()
 
+    def retire_batch(
+        self,
+        *,
+        tenant_id: str,
+        knowledge_base_id: str,
+        canonical_names: Sequence[str],
+    ) -> tuple[RetirementResult, ...]:
+        """Revoke a bounded set through the existing retirement/CAS/cleanup ledger."""
+        if not 1 <= len(canonical_names) <= 100:
+            raise ValueError("retirement batch must contain 1 to 100 documents")
+        db = self._session_factory()
+        try:
+            with db.begin():
+                return tuple(
+                    self.retire(
+                        tenant_id=tenant_id,
+                        knowledge_base_id=knowledge_base_id,
+                        canonical_name=name,
+                        _transaction_session=db,
+                    )
+                    for name in canonical_names
+                )
+        finally:
+            db.close()
+
     def retire(
         self,
         *,
         tenant_id: str,
         canonical_name: str,
+        owner_id: int | None = None,
+        document_id: str | None = None,
         knowledge_base_id: str | None = None,
         retirement_job_id: str | None = None,
+        _transaction_session: Session | None = None,
     ) -> RetirementResult:
         name = _required_text(canonical_name, "canonical_name", 255)
-        db = self._session_factory()
+        db = _transaction_session or self._session_factory()
         try:
-            with db.begin():
+            with nullcontext() if _transaction_session is not None else db.begin():
                 document = self._document(
                     db,
                     tenant_id=tenant_id,
                     canonical_name=name,
                     knowledge_base_id=knowledge_base_id,
+                    owner_id=owner_id,
+                    document_id=document_id,
                     lock=True,
                 )
                 if not document:
@@ -2690,7 +2783,8 @@ class DocumentCatalog:
                     retirement_job_id=operation_id,
                 )
         finally:
-            db.close()
+            if _transaction_session is None:
+                db.close()
 
     @staticmethod
     def _cleanup_graph(
@@ -3346,17 +3440,19 @@ class DocumentCatalog:
         *,
         job_id: str,
         tenant_id: str,
+        owner_id: int | None = None,
     ) -> RetirementJobRecord:
         db = self._session_factory()
         try:
-            row = (
-                db.query(DocumentRetirementJob)
-                .filter(
-                    DocumentRetirementJob.id == job_id,
-                    DocumentRetirementJob.tenant_id == tenant_id,
-                )
-                .first()
+            query = db.query(DocumentRetirementJob).filter(
+                DocumentRetirementJob.id == job_id,
+                DocumentRetirementJob.tenant_id == tenant_id,
             )
+            if owner_id is not None:
+                query = query.join(
+                    Document, Document.id == DocumentRetirementJob.document_id
+                ).filter(Document.owner_id == owner_id)
+            row = query.first()
             if row is None:
                 raise AppError(
                     ErrorCode.NOT_FOUND,
@@ -3371,6 +3467,7 @@ class DocumentCatalog:
         self,
         *,
         tenant_id: str,
+        owner_id: int | None = None,
         limit: int = 100,
     ) -> list[RetirementJobRecord]:
         if limit < 1 or limit > 1000:
@@ -3381,10 +3478,15 @@ class DocumentCatalog:
             )
         db = self._session_factory()
         try:
+            query = db.query(DocumentRetirementJob).filter(
+                DocumentRetirementJob.tenant_id == tenant_id
+            )
+            if owner_id is not None:
+                query = query.join(
+                    Document, Document.id == DocumentRetirementJob.document_id
+                ).filter(Document.owner_id == owner_id)
             rows = (
-                db.query(DocumentRetirementJob)
-                .filter(DocumentRetirementJob.tenant_id == tenant_id)
-                .order_by(
+                query.order_by(
                     DocumentRetirementJob.created_at.desc(),
                     DocumentRetirementJob.id.asc(),
                 )
@@ -3808,6 +3910,7 @@ class DocumentCatalog:
         *,
         tenant_id: str,
         knowledge_base_id: str | None = None,
+        owner_id: int | None = None,
     ) -> RetrievalCatalogSnapshot:
         db = self._session_factory()
         try:
@@ -3819,6 +3922,10 @@ class DocumentCatalog:
                 if knowledge_base_id is not None:
                     knowledge_base_query = knowledge_base_query.filter(
                         KnowledgeBase.id == knowledge_base_id
+                    )
+                if owner_id is not None:
+                    knowledge_base_query = knowledge_base_query.filter(
+                        KnowledgeBase.owner_id == owner_id
                     )
                 active_knowledge_bases = (
                     knowledge_base_query.order_by(KnowledgeBase.id.asc())
@@ -3834,6 +3941,8 @@ class DocumentCatalog:
                     query = query.filter(
                         Document.knowledge_base_id == knowledge_base_id
                     )
+                if owner_id is not None:
+                    query = query.filter(Document.owner_id == owner_id)
                 # PostgreSQL FOR SHARE prevents a concurrent pointer swap until the
                 # exact manifests have been read. SQLite ignores the clause but its
                 # tests still exercise the same one-session Interface.
@@ -3901,6 +4010,11 @@ class DocumentCatalog:
                         "schema_version": 1,
                         "tenant_id": tenant_id,
                         "knowledge_base_id": knowledge_base_id,
+                        **(
+                            {"owner_id": owner_id}
+                            if owner_id is not None and knowledge_base_id is None
+                            else {}
+                        ),
                         "current_documents": current_documents,
                     }
                 )

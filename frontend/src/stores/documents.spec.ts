@@ -105,6 +105,24 @@ describe('document upload polling', () => {
     vi.restoreAllMocks();
   });
 
+  it('ignores an earlier account response after switching accounts', async () => {
+    const store = useDocumentStore();
+    let finish!: (response: { data: { documents: { filename: string }[] } }) => void;
+    vi.mocked(api.get).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const old = store.loadDocuments();
+    store.resetForAccount();
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { documents: [{ filename: 'new.pdf' }] } });
+    await store.loadDocuments();
+    finish({ data: { documents: [{ filename: 'old.pdf' }] } });
+    await old;
+    expect(store.documents.map((row) => row.filename)).toEqual(['new.pdf']);
+  });
+
   it('does not stop upload polling when the settings view unmounts', () => {
     const source = readFileSync(
       new URL('../components/Documents/DocumentSettings.vue', import.meta.url),

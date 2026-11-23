@@ -4,20 +4,15 @@ from uuid import uuid4
 
 # Application imports read settings at module load, so load the project environment first.
 # ruff: noqa: E402
-from backend.env import PROJECT_ROOT, load_env
+from backend.env import load_env
 
 load_env()
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from backend.api.router import router
-from backend.auth.access import resolve_access_token_subject
-from backend.auth.origin import (
-    AuthBodyLimitMiddleware,
-    AuthRequestGuardMiddleware,
-)
+from backend.auth.principal import resolve_access_token_subject
 from backend.capabilities.control_service import capability_control_service
 from backend.core.errors import install_exception_handlers
 from backend.core.settings import get_settings
@@ -35,8 +30,6 @@ from backend.sandbox import (
     install_sandbox_runtime,
 )
 from backend.security.headers import SecurityHeadersMiddleware
-
-FRONTEND_DIR = PROJECT_ROOT / "frontend" / "dist"
 
 
 def create_app() -> FastAPI:
@@ -161,22 +154,12 @@ def create_app() -> FastAPI:
     app.state.rate_limiter = rate_limiter
     install_exception_handlers(app)
 
-    # Streamed auth bodies are bounded after Rate Limit has charged host quota.
-    app.add_middleware(AuthBodyLimitMiddleware)
-
     if rate_limiter is not None:
         app.add_middleware(
             RateLimitMiddleware,
             limiter=rate_limiter,
             bearer_subject_resolver=resolve_access_token_subject,
         )
-
-    # Added after Rate Limit so Starlette places this metadata guard outside it:
-    # cross-site, non-JSON and declared-oversized requests consume no quota.
-    app.add_middleware(
-        AuthRequestGuardMiddleware,
-        settings=settings.security,
-    )
 
     app.add_middleware(
         CORSMiddleware,
@@ -215,11 +198,6 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(router)
-
-    if FRONTEND_DIR.exists():
-        app.mount(
-            "/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="static"
-        )
 
     return app
 

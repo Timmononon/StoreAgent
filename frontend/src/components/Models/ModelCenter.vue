@@ -34,13 +34,14 @@
       </button>
     </div>
 
+    <ModelConnectionForm scope="evaluation" @changed="refresh" />
     <section class="control-summary" aria-label="模型控制面状态">
       <article :class="{ 'is-warning': !store.apiKeyConfigured }">
         <span class="summary-icon"><i class="fa-solid fa-key"></i></span>
         <div>
           <small>API Key</small>
           <strong>{{ store.apiKeyConfigured ? '服务端已配置' : '服务端未配置' }}</strong>
-          <p>仅从 ARK_API_KEY 读取，前端不可录入或查看。</p>
+          <p>平台默认 Key 由服务器的 ARK_API_KEY 提供。</p>
         </div>
       </article>
       <article>
@@ -399,6 +400,7 @@
 </template>
 
 <script setup lang="ts">
+import ModelConnectionForm from './ModelConnectionForm.vue';
 import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { useModelStore } from '@/stores/models';
 import type {

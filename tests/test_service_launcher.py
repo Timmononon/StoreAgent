@@ -39,6 +39,18 @@ def test_build_service_commands_starts_api_and_persistent_workers() -> None:
         launcher.ServiceCommand(
             name="api",
             argv=(
+                "java",
+                "-jar",
+                "identity/target/identity-1.0.0.jar",
+                "--server.address=127.0.0.1",
+                "--server.port=8123",
+                "--ENGINE_PORT=18083",
+                f"--FRONTEND_DIST={launcher.PROJECT_ROOT / 'frontend' / 'dist'}",
+            ),
+        ),
+        launcher.ServiceCommand(
+            name="engine",
+            argv=(
                 "/venv/bin/python",
                 "-m",
                 "uvicorn",
@@ -46,7 +58,7 @@ def test_build_service_commands_starts_api_and_persistent_workers() -> None:
                 "--host",
                 "127.0.0.1",
                 "--port",
-                "8123",
+                "18083",
                 "--reload",
             ),
         ),

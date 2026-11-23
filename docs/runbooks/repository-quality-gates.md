@@ -36,12 +36,8 @@ uv run --no-sync pytest -q \
 门禁：
 
 ```bash
-uv run --no-sync pytest -q \
-  tests/test_auth_routes.py \
-  tests/test_auth_http.py \
-  tests/test_auth_token_lifecycle.py \
-  tests/test_auth_cleanup.py \
-  tests/test_auth_rate_limit.py \
+mvn -B -f identity/pom.xml verify
+uv run --no-sync pytest -q tests/test_identity_boundary.py tests/test_identity_migration.py \
   tests/test_rate_limits.py \
   tests/test_rate_limit_http.py \
   tests/test_rate_limit_runtime.py \
@@ -58,22 +54,13 @@ chunked body 在计费后受 16 KiB streaming cap 约束、`/auth` 成功/401/42
 登录/注册 username 二级限流早于同步密码 handler，以及 CSP 只应用于正式前端 HTML且全局
 `X-Frame-Options: DENY`。
 
-Middleware 顺序的回归锚点是
-`test_cross_site_auth_form_is_rejected_before_rate_limit_consumption` 与
-`test_chunked_body_consumes_host_quota_before_streaming_cap_returns_413`：前者锁定恶意 metadata
-不消耗 quota，后者锁定无/伪 Content-Length stream 必须先计费再读取，避免文档或重构把两层
-16 KiB 防护误写成同一位置。
+Spring 的 `MySqlSessionTest` 检查跨站请求在计费前拒绝、账号锁序、重放、清理与浏览器缓存响应头。
 
 前端门禁还应覆盖 Access Token 不写 `localStorage`、页面 refresh 恢复、同标签 single-flight、
 Web Locks 跨标签串行、等待锁后的 generation/tombstone 重检、refresh username 主体一致、旧 401
 不跨账号重试、原请求最多重试一次，以及 Run/SSE 只读取内存认证状态。
 
-PostgreSQL 多实例锁序不能只靠 SQLite 证明；有专用临时库时额外运行：
-
-```bash
-AUTH_POSTGRES_TEST_URL=<专用 PostgreSQL DSN> \
-  uv run --no-sync pytest -q tests/test_auth_postgres_integration.py
-```
+在专用 MySQL 测试 schema `storeagent_identity_test` 上运行 Maven 验证多连接事务。配置示例见 CI 的 `identity-quality` 作业。
 
 SQLite 测试覆盖迁移中的数据转换与升级链。Document Version identity 收敛迁移不可逆，发布门禁
 必须验证 `upgrade head` 成功，并验证 downgrade 明确 fail-closed。PostgreSQL smoke 应连接专用
@@ -145,7 +132,7 @@ uv run --no-sync pip-audit \
   调用、内建文件打开和 `time.sleep`。这是针对明确调用形状的静态门禁，不会推断任意
   同步调用链，也不能自动识别同步 SQLAlchemy、第三方 SDK 或 CPU 密集工作。
 - `/auth/register` 与 `/auth/login` 使用同步 SQLAlchemy 和 PBKDF2，因此保留为同步
-  route，让 FastAPI 在线程池执行整个 handler；`tests/test_auth_routes.py` 锁定该执行
+  route，让 FastAPI 在线程池执行整个 handler；`identity/src/test/java/storeagent/identity/MySqlSessionTest.java` 锁定该执行
   形态，补足 Ruff 无法推断的部分。所有 auth unsafe POST 必须先通过来源、login/register JSON
   media type、Content-Length 语法与声明的 16 KiB 上限；该 metadata guard 位于 Rate Limit 外层，
   拒绝请求不能消耗受害者 quota。Rate Limit 计费后由内层 body guard 流式累计实际 body，阻止
@@ -214,17 +201,7 @@ auth 始终可信；跨 origin 只有在 `CORS_ALLOW_CREDENTIALS=true` 且命中
 Content-Security-Policy 只校验正式前端 HTML，FastAPI `/docs`、`/redoc` 与 JSON 响应不得附加
 CSP，以免把 API 文档兼容性和前端策略耦合。
 
-Refresh ledger 的保留与有界 purge 是独立运维职责，不在 API 热路径执行。发布必须为以下命令
-配置 scheduler、失败重试与告警：
-
-```bash
-uv run --no-sync python -m backend.auth.cleanup
-```
-
-默认 `--batch-size=1000`、`--max-batches=100`，无 dry-run；只删除
-`expires_at + AUTH_REFRESH_LEDGER_RETENTION_DAYS` 已越过的行。retention 只保留 forensic/audit
-evidence；服务端先判 expired，过期行不能触发用户级 replay 撤销。完整操作说明见
-`docs/runbooks/auth-token-lifecycle.md`。
+Spring 定时清理超过保留窗口的 MySQL 会话，操作说明见[账号运维](spring-identity.md)。
 
 ## 生产 Compose 凭据
 

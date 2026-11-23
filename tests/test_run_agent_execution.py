@@ -1,12 +1,13 @@
 import asyncio
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from backend.agent.runtime import (
     AgentRuntimeEvent,
@@ -303,15 +304,35 @@ class MessageDeltaBatcherTests(unittest.IsolatedAsyncioTestCase):
 
 class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.engine = create_engine(
-            "sqlite://",
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
+        from tests.support import account_roles
+
+        self.roles = account_roles(self)
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.engine = create_engine(f"sqlite:///{(directory / 'runs.db').as_posix()}")
+
+        @event.listens_for(self.engine, "first_connect")
+        def configure_journal(dbapi, _record):
+            dbapi.execute("PRAGMA journal_mode=WAL")
+
+        @event.listens_for(self.engine, "connect")
+        def configure_disposable_database(dbapi, _record):
+            dbapi.execute("PRAGMA synchronous=OFF")
+
+        @event.listens_for(self.engine, "before_execute")
+        def lock_writer(connection, statement, _multiparams, _params, _options):
+            # PostgreSQL locks the Run before allocating Event sequences. SQLite
+            # ignores FOR UPDATE, so competing test writers must acquire its write lock here.
+            dbapi = connection.connection.driver_connection
+            if (
+                getattr(statement, "_for_update_arg", None) is not None
+                and not dbapi.in_transaction
+            ):
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
         with self.Session.begin() as db:
-            db.add(User(username="alice", password_hash="hash", role="user"))
+            db.add(User(username="alice"))
         self.repository = RunRepository(self.Session)
         self.service = RunService(
             self.repository,
@@ -342,7 +363,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_flows_through_runtime_events_and_atomic_finalize(self):
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message="打个招呼",
             idempotency_key="request-1",
@@ -361,7 +382,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             ) as load_execution_snapshot,
         ):
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
@@ -380,7 +401,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("completed", assistant.status)
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual(
@@ -424,14 +445,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         replay = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message="打个招呼",
             idempotency_key="request-1",
         )
         self.assertFalse(replay.created)
         repeated_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=replay.run.id,
         )
         self.assertIsNotNone(repeated_task)
@@ -440,7 +461,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             5,
             len(
                 self.journal.read_after(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                 )
             ),
@@ -449,21 +470,21 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_failure_flushes_buffered_delta_before_terminal_events(self):
         self.runtime_factory.failure_after_chunk = RuntimeError("provider failed")
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-delta-failure",
             message="输出后失败",
             idempotency_key="delta-failure-1",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await task
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         event_types = [item.type.value for item in events]
@@ -485,27 +506,27 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancellation_flushes_buffered_delta_and_partial_content(self):
         self.runtime_factory.release_after_first = asyncio.Event()
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-delta-cancel",
             message="输出后取消",
             idempotency_key="delta-cancel-1",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await self.runtime_factory.first_chunk_published.wait()
         self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         await self.registry.request_cancel(reservation.run.id, propagate=False)
         await task
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         event_types = [item.type.value for item in events]
@@ -531,14 +552,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             {"search_knowledge_base", "web_search", "web_fetch"}
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-auto-web-skill",
             message="查一下python目前的最新版本",
             idempotency_key="auto-web-skill-request",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
@@ -555,14 +576,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             {"search_knowledge_base", "web_search", "web_fetch"}
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-current-version-web-skill",
             message="Python 3.13 当前最新维护版本是什么？",
             idempotency_key="current-version-web-skill-request",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
@@ -588,14 +609,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.runtime_factory.skill_to_activate = activated
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-skill-pin",
             message="/knowledge-base 查询发布流程",
             idempotency_key="skill-pin-request",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
@@ -613,7 +634,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_bound_approval_survives_execution_snapshot_rebuild(self):
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-approved-tool",
             message="运行隔离代码",
             idempotency_key="approved-tool-request",
@@ -623,7 +644,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
@@ -661,20 +682,20 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             max_attempts=2,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-provider-failure",
             message="触发 provider 故障 secret-token",
             idempotency_key="request-provider-failure",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await task
 
-        run = self.repository.get(username="alice", run_id=reservation.run.id)
+        run = self.repository.get(actor_id=1, run_id=reservation.run.id)
         self.assertEqual("failed", run.status)
         self.assertEqual("EMBEDDING_UNAVAILABLE", run.error_code)
         self.assertEqual("EMBEDDING_UNAVAILABLE", run.error["code"])
@@ -690,7 +711,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("secret-token", assistant.content)
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("run.failed", events[-1].type.value)
@@ -708,25 +729,25 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             run_limit=4,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-model-call-limit",
             message="触发模型调用上限",
             idempotency_key="request-model-call-limit",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await task
 
-        run = self.repository.get(username="alice", run_id=reservation.run.id)
+        run = self.repository.get(actor_id=1, run_id=reservation.run.id)
         self.assertEqual("failed", run.status)
         self.assertEqual("MODEL_CALL_LIMIT_EXCEEDED", run.error_code)
         self.assertEqual("model_budget", run.error["stage"])
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual(
@@ -737,23 +758,23 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_rerank_warning_is_replayed_without_failing_the_run(self):
         self.runtime_factory.emit_rag_warning = True
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-rerank-warning",
             message="测试 rerank 降级",
             idempotency_key="request-rerank-warning",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await task
 
-        run = self.repository.get(username="alice", run_id=reservation.run.id)
+        run = self.repository.get(actor_id=1, run_id=reservation.run.id)
         self.assertEqual("succeeded", run.status)
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         warnings = [item for item in events if item.type.value == "warning.created"]
@@ -785,13 +806,13 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_executor_drains_promoted_queued_runs_in_order(self):
         first = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-queue",
             message="第一条",
             idempotency_key="queue-1",
         )
         second = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-queue",
             message="第二条",
             idempotency_key="queue-2",
@@ -799,13 +820,13 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=first.run.id,
         )
         self.assertIsNotNone(task)
         await task
         second_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=second.run.id,
         )
         self.assertIsNotNone(second_task)
@@ -813,11 +834,11 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             "succeeded",
-            self.service.get_run(username="alice", run_id=first.run.id).status,
+            self.service.get_run(actor_id=1, run_id=first.run.id).status,
         )
         self.assertEqual(
             "succeeded",
-            self.service.get_run(username="alice", run_id=second.run.id).status,
+            self.service.get_run(actor_id=1, run_id=second.run.id).status,
         )
         self.assertEqual(
             ["第一条", "第二条"],
@@ -828,7 +849,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_factory.delay_seconds = 0.05
         self.executor.heartbeat_seconds = 0.01
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-heartbeat",
             message="慢一点回答",
             idempotency_key="heartbeat-1",
@@ -840,7 +861,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             wraps=self.service.heartbeat,
         ) as heartbeat:
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
@@ -852,14 +873,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_factory.delay_seconds = 0.05
         self.executor.heartbeat_seconds = 0.01
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-durable-cancel",
             message="只依赖数据库取消",
             idempotency_key="durable-cancel-1",
         )
 
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
@@ -870,14 +891,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.runtime_factory.requests)
 
         cancelling = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("cancelling", cancelling.status)
         await task
 
         cancelled = self.service.get_run(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("cancelled", cancelled.status)
@@ -887,24 +908,24 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_factory.delay_seconds = 0.05
         self.executor._semaphore = asyncio.Semaphore(1)
         first = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-limit-1",
             message="第一条并发任务",
             idempotency_key="limit-1",
         )
         second = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-limit-2",
             message="第二条并发任务",
             idempotency_key="limit-2",
         )
 
         first_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=first.run.id,
         )
         second_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=second.run.id,
         )
         self.assertIsNotNone(first_task)
@@ -916,20 +937,20 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_runtime_trace_event_precedes_answer_delta(self):
         self.runtime_factory.emit_tool_trace = True
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-trace-order",
             message="先调用工具",
             idempotency_key="trace-order-1",
         )
         task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertIsNotNone(task)
         await task
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         event_types = [item.type.value for item in events]
@@ -1015,21 +1036,21 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             return event
 
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-stale-writer",
             message="先输出一半",
             idempotency_key="stale-writer-1",
         )
         with patch.object(self.events, "publish", side_effect=observe_publish):
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
             await self.runtime_factory.first_chunk_published.wait()
             await asyncio.wait_for(delta_persisted.wait(), timeout=2)
             running = self.service.get_run(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
 
@@ -1044,7 +1065,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             await task
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=running.id,
         )
         event_types = [item.type.value for item in events]
@@ -1054,20 +1075,20 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
     async def test_shutdown_is_interrupted_and_start_recovers_promoted_pending(self):
         self.runtime_factory.delay_seconds = 60
         first = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-restart",
             message="第一条慢任务",
             idempotency_key="restart-1",
         )
         second = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-restart",
             message="第二条待恢复",
             idempotency_key="restart-2",
             multitask_strategy=MultitaskStrategy.ENQUEUE,
         )
         first_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=first.run.id,
         )
         self.assertIsNotNone(first_task)
@@ -1076,8 +1097,8 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         await self.executor.close()
 
-        interrupted = self.service.get_run(username="alice", run_id=first.run.id)
-        promoted = self.service.get_run(username="alice", run_id=second.run.id)
+        interrupted = self.service.get_run(actor_id=1, run_id=first.run.id)
+        promoted = self.service.get_run(actor_id=1, run_id=second.run.id)
         self.assertEqual("failed", interrupted.status)
         self.assertEqual("RUN_INTERRUPTED", interrupted.error_code)
         self.assertEqual("pending", promoted.status)
@@ -1085,14 +1106,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.runtime_factory.delay_seconds = 0
         await self.executor.start()
         recovered_task = await self.executor.spawn_once(
-            username="alice",
+            actor_id=1,
             run_id=second.run.id,
         )
         self.assertIsNotNone(recovered_task)
         await recovered_task
         self.assertEqual(
             "succeeded",
-            self.service.get_run(username="alice", run_id=second.run.id).status,
+            self.service.get_run(actor_id=1, run_id=second.run.id).status,
         )
 
     async def test_queued_resume_keeps_execute_task_open_until_resume_finishes(self):
@@ -1116,14 +1137,14 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             patch.object(self.executor, "resume", side_effect=resume),
         ):
             execute_task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id="queued-resume-run",
             )
             self.assertIsNotNone(execute_task)
             await execute_started.wait()
 
             queued_task = await self.executor.resume_once(
-                username="alice",
+                actor_id=1,
                 run_id="queued-resume-run",
                 hitl_token="hitl-token",
                 answer="补充信息",
@@ -1150,7 +1171,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             access_validator=runtime_factory.validate_resume_access,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-hitl-runtime",
             message=NativeCheckpointGraphTests.QUESTION,
             idempotency_key="hitl-runtime-1",
@@ -1158,34 +1179,33 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(sys.modules, {"backend.rag.pipeline": pipeline}):
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
             await task
 
             waiting = self.service.get_run(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertEqual("waiting_input", waiting.status)
             events = self.journal.read_after(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             hitl_event = next(item for item in events if item.type == "hitl.required")
             hitl_token = hitl_event.data["hitl_token"]
 
             accepted = coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
                 hitl_token=hitl_token,
                 answer="丹瑾",
                 idempotency_key="hitl-resume-1",
             )
             self.assertEqual("pending", accepted.run.status)
-            with self.Session.begin() as db:
-                db.query(User).filter(User.username == "alice").one().role = "admin"
+            self.roles[1] = "admin"
             await self.executor.close()
             # This test targets checkpoint recovery; keep the unrelated pending-Run
             # sweep off the single SQLite connection used by the resume transaction.
@@ -1204,7 +1224,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await self.executor.start()
                 resume_task = await self.executor.resume_once(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                     hitl_token=hitl_token,
                     answer="丹瑾",
@@ -1217,7 +1237,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             load_execution_snapshot.assert_called_once()
 
         completed = self.service.get_run(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("succeeded", completed.status)
@@ -1230,7 +1250,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("恢复后的答案", assistant.content)
             self.assertEqual("completed", assistant.status)
         final_events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         final_event_types = [item.type.value for item in final_events]
@@ -1259,7 +1279,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             access_validator=runtime_factory.validate_resume_access,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-hitl-revoked",
             message=NativeCheckpointGraphTests.QUESTION,
             idempotency_key="hitl-revoked-1",
@@ -1267,7 +1287,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(sys.modules, {"backend.rag.pipeline": pipeline}):
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
@@ -1275,13 +1295,13 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             hitl_token = next(
                 item.data["hitl_token"]
                 for item in self.journal.read_after(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                 )
                 if item.type.value == "hitl.required"
             )
             accepted = coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
                 hitl_token=hitl_token,
                 answer="丹瑾",
@@ -1289,7 +1309,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             )
             event_count = len(
                 self.journal.read_after(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                 )
             )
@@ -1301,7 +1321,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
             with self.assertRaises(AppError) as denied:
                 await self.executor.resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                     hitl_token=hitl_token,
                     answer="丹瑾",
@@ -1310,7 +1330,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(ErrorCode.POLICY_DENIED, denied.exception.code)
         current = self.repository.get(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("pending", current.status)
@@ -1323,7 +1343,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             event_count,
             len(
                 self.journal.read_after(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                 )
             ),
@@ -1340,7 +1360,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             access_validator=runtime_factory.validate_resume_access,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-hitl-post-claim-revoke",
             message=NativeCheckpointGraphTests.QUESTION,
             idempotency_key="hitl-post-claim-revoke-1",
@@ -1348,7 +1368,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(sys.modules, {"backend.rag.pipeline": pipeline}):
             task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(task)
@@ -1356,13 +1376,13 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             hitl_token = next(
                 item.data["hitl_token"]
                 for item in self.journal.read_after(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                 )
                 if item.type.value == "hitl.required"
             )
             coordinator.accept(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
                 hitl_token=hitl_token,
                 answer="丹瑾",
@@ -1373,8 +1393,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
             def consume_then_revoke(**kwargs):
                 consumed = consume_resume(**kwargs)
-                with self.Session.begin() as db:
-                    db.query(User).filter(User.username == "alice").one().role = "admin"
+                self.roles[1] = "admin"
                 return consumed
 
             with patch.object(
@@ -1383,7 +1402,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=consume_then_revoke,
             ):
                 await self.executor.resume(
-                    username="alice",
+                    actor_id=1,
                     run_id=reservation.run.id,
                     hitl_token=hitl_token,
                     answer="丹瑾",
@@ -1391,7 +1410,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         current = self.repository.get(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual("failed", current.status)
@@ -1416,7 +1435,7 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
             access_validator=runtime_factory.validate_resume_access,
         )
         reservation = self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-fast-hitl",
             message=NativeCheckpointGraphTests.QUESTION,
             idempotency_key="fast-hitl-1",
@@ -1424,42 +1443,52 @@ class RunAgentExecutionTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(sys.modules, {"backend.rag.pipeline": pipeline}):
             initial_task = await self.executor.spawn_once(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
             self.assertIsNotNone(initial_task)
-            await runtime_factory.pause_recorded.wait()
-            events = self.journal.read_after(
-                username="alice",
-                run_id=reservation.run.id,
-            )
-            hitl_token = next(
-                item.data["hitl_token"]
-                for item in events
-                if item.type == "hitl.required"
-            )
-            coordinator.accept(
-                username="alice",
-                run_id=reservation.run.id,
-                hitl_token=hitl_token,
-                answer="丹瑾",
-                idempotency_key="fast-hitl-resume-1",
-            )
-            reused = await self.executor.resume_once(
-                username="alice",
-                run_id=reservation.run.id,
-                hitl_token=hitl_token,
-                answer="丹瑾",
-                idempotency_key="fast-hitl-resume-1",
-            )
-            self.assertIs(initial_task, reused)
-            runtime_factory.release_initial.set()
+            try:
+                try:
+                    await asyncio.wait_for(
+                        runtime_factory.pause_recorded.wait(), timeout=10
+                    )
+                except TimeoutError:
+                    run = self.service.get_run(actor_id=1, run_id=reservation.run.id)
+                    self.fail(
+                        f"Expected a checkpoint, Run status={run.status} code={run.error_code}; runtime calls={len(runtime_factory.requests)}"
+                    )
+                events = self.journal.read_after(
+                    actor_id=1,
+                    run_id=reservation.run.id,
+                )
+                hitl_token = next(
+                    item.data["hitl_token"]
+                    for item in events
+                    if item.type == "hitl.required"
+                )
+                coordinator.accept(
+                    actor_id=1,
+                    run_id=reservation.run.id,
+                    hitl_token=hitl_token,
+                    answer="丹瑾",
+                    idempotency_key="fast-hitl-resume-1",
+                )
+                reused = await self.executor.resume_once(
+                    actor_id=1,
+                    run_id=reservation.run.id,
+                    hitl_token=hitl_token,
+                    answer="丹瑾",
+                    idempotency_key="fast-hitl-resume-1",
+                )
+                self.assertIs(initial_task, reused)
+            finally:
+                runtime_factory.release_initial.set()
             await initial_task
             resume_task = self.executor._tasks.get(reservation.run.id)
             if resume_task is not None:
                 await resume_task
             current = self.service.get_run(
-                username="alice",
+                actor_id=1,
                 run_id=reservation.run.id,
             )
 

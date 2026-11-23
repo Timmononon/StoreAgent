@@ -127,6 +127,7 @@ def test_versioned_only_uses_snapshot_index_and_exact_target_filter():
         {
             "tenant_id": "tenant-a",
             "knowledge_base_id": None,
+            "owner_id": None,
             "leaf_chunk_level": 3,
         }
     ]

@@ -32,7 +32,7 @@ class RunService:
     def create_run(
         self,
         *,
-        username: str,
+        actor_id: int,
         thread_id: str,
         message: str,
         idempotency_key: str,
@@ -46,11 +46,11 @@ class RunService:
         compact_message = message.strip()
         # 预留 Run 时传入模型快照，后续控制面修改不重绑已创建的工作。
         model_snapshot = self.model_control.runtime_snapshot(
-            required_roles=frozenset({ModelRole.ANSWER})
+            required_roles=frozenset({ModelRole.ANSWER}), owner_id=actor_id
         )
         answer_model = model_snapshot.require(ModelRole.ANSWER)
         return self.repository.reserve(
-            username=username,
+            actor_id=actor_id,
             thread_id=thread_id,
             message=compact_message,
             idempotency_key=idempotency_key,
@@ -66,8 +66,8 @@ class RunService:
             _allow_implicit_thread=self._allow_implicit_threads,
         )
 
-    def get_run(self, *, username: str, run_id: str) -> RunRecord:
-        return self.repository.get(username=username, run_id=run_id)
+    def get_run(self, *, actor_id: int, run_id: str) -> RunRecord:
+        return self.repository.get(actor_id=actor_id, run_id=run_id)
 
     def claim_run(self, *, run_id: str, worker_id: str) -> RunRecord:
         return self.repository.claim(run_id=run_id, worker_id=worker_id)
@@ -156,8 +156,8 @@ class RunService:
     def reconcile_orphans(self, *, now: datetime | None = None) -> list[str]:
         return self.repository.reconcile_orphans(now=now)
 
-    def request_cancel(self, *, username: str, run_id: str) -> RunRecord:
-        current = self.repository.get(username=username, run_id=run_id)
+    def request_cancel(self, *, actor_id: int, run_id: str) -> RunRecord:
+        current = self.repository.get(actor_id=actor_id, run_id=run_id)
         if current.status in {
             RunStatus.SUCCEEDED.value,
             RunStatus.FAILED.value,
@@ -185,7 +185,7 @@ class RunService:
                 error_detail_redacted=serialize_public_error(public_error),
                 partial=True,
             )
-        return self.repository.mark_cancelling(username=username, run_id=run_id)
+        return self.repository.mark_cancelling(actor_id=actor_id, run_id=run_id)
 
 
 service = RunService()

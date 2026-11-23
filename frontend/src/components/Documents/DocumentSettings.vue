@@ -3,7 +3,7 @@
     <header class="settings-header">
       <div>
         <span class="panel-eyebrow">Knowledge base</span>
-        <h1>知识库</h1>
+        <h1>我的知识库</h1>
         <p>管理可检索的文档，查看索引与处理状态。</p>
       </div>
       <button
@@ -88,7 +88,11 @@
         </div>
 
         <div v-else class="documents-list">
-          <DocumentItem v-for="doc in filteredDocuments" :key="doc.filename" :doc="doc" />
+          <DocumentItem
+            v-for="doc in filteredDocuments"
+            :key="doc.document_id || doc.filename"
+            :doc="doc"
+          />
         </div>
       </section>
 

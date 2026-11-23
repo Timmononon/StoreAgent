@@ -73,6 +73,9 @@ class ModelRuntimeSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     profile_id: str
+    credential_scope: Literal["personal", "evaluation"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     profile_version: int = Field(ge=1)
     display_name: str
     provider: Literal["openai"] = "openai"

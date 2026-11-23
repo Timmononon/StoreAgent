@@ -107,7 +107,7 @@ class ThreadService:
     def create_thread(
         self,
         *,
-        username: str,
+        actor_id: int,
         thread_id: ThreadId | None = None,
         title: str | None = None,
     ) -> ThreadSummary:
@@ -116,25 +116,25 @@ class ThreadService:
         if resolved_title is not None and len(resolved_title) > 160:
             raise ValueError("title 不能超过 160 个字符")
         self.repository.create_thread(
-            username=username,
+            actor_id=actor_id,
             thread_id=resolved_id,
             title=resolved_title,
         )
-        created = self.repository.get_thread_summary(username, resolved_id)
+        created = self.repository.get_thread_summary(actor_id, resolved_id)
         if created is None:
             raise RuntimeError("created Thread could not be reloaded")
         return _summary(created)
 
-    def list_threads(self, *, username: str) -> list[ThreadSummary]:
+    def list_threads(self, *, actor_id: int) -> list[ThreadSummary]:
         return [
             _summary(record)
-            for record in self.repository.list_thread_summaries(username)
+            for record in self.repository.list_thread_summaries(actor_id)
         ]
 
     def recent_messages(
         self,
         *,
-        username: str,
+        actor_id: int,
         thread_id: str,
         before: int | None = None,
         limit: int = 200,
@@ -146,7 +146,7 @@ class ThreadService:
             raise ValueError("limit 必须在 1 到 500 之间")
         # 多取一条判断是否还有更早消息，无需额外查询总数。
         rows = self.repository.list_messages_before(
-            username,
+            actor_id,
             resolved_id,
             before=before,
             limit=limit + 1,
@@ -163,9 +163,9 @@ class ThreadService:
             previous_cursor=(messages[0].sequence if has_previous else None),
         )
 
-    def delete_thread(self, *, username: str, thread_id: str) -> bool:
+    def delete_thread(self, *, actor_id: int, thread_id: str) -> bool:
         return self.repository.delete_thread(
-            username,
+            actor_id,
             validate_thread_id(thread_id),
         )
 

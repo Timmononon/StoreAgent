@@ -1,10 +1,3 @@
-from backend.schemas.auth import (
-    AuthResponse,
-    CurrentUserResponse,
-    LoginRequest,
-    LogoutResponse,
-    RegisterRequest,
-)
 from backend.schemas.rag import (
     HitlResumeState,
     PendingHitlState,
@@ -39,11 +32,6 @@ from backend.schemas.threads import (
 )
 
 __all__ = [
-    "RegisterRequest",
-    "LoginRequest",
-    "AuthResponse",
-    "CurrentUserResponse",
-    "LogoutResponse",
     "RetrievedChunk",
     "RagTrace",
     "RagSubTrace",

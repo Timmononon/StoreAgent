@@ -48,8 +48,8 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         with self.Session.begin() as db:
             db.add_all(
                 [
-                    User(username="alice", password_hash="hash", role="user"),
-                    User(username="bob", password_hash="hash", role="user"),
+                    User(username="alice"),
+                    User(username="bob"),
                 ]
             )
         self.repository = RunRepository(self.Session)
@@ -66,7 +66,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
 
     def create(self):
         return self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message="hello",
             idempotency_key="request-1",
@@ -89,7 +89,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         task = self.manager.spawn(run=claimed, runner=runner)
         await started.wait()
         cancelling = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
         )
         self.assertEqual(RunStatus.CANCELLING, cancelling.status)
@@ -117,11 +117,11 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_pending_run_cancels_immediately_and_is_idempotent(self):
         reservation = self.create()
         first = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         second = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )
         self.assertEqual(RunStatus.CANCELLED, first.status)
@@ -140,7 +140,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
     async def test_other_user_cannot_cancel_run(self):
         reservation = self.create()
         with self.assertRaises(AppError) as raised:
-            self.service.request_cancel(username="bob", run_id=reservation.run.id)
+            self.service.request_cancel(actor_id=2, run_id=reservation.run.id)
         self.assertEqual(ErrorCode.RUN_NOT_FOUND, raised.exception.code)
 
     async def test_cancel_unknown_local_task_is_safe(self):
@@ -201,7 +201,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(await self.registry.request_cancel(claimed.id, propagate=False))
         await task
-        completed = self.service.get_run(username="alice", run_id=claimed.id)
+        completed = self.service.get_run(actor_id=1, run_id=claimed.id)
         self.assertEqual(RunStatus.SUCCEEDED, completed.status)
 
     async def test_cancel_route_does_not_signal_a_terminal_run(self):
@@ -226,7 +226,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await routes.cancel_run(
                 claimed.id,
-                SimpleNamespace(username="alice"),
+                SimpleNamespace(id=1, username="alice"),
             )
 
         self.assertEqual(RunStatus.SUCCEEDED, response.status)
@@ -263,7 +263,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await routes.cancel_run(
                 claimed.id,
-                SimpleNamespace(username="alice"),
+                SimpleNamespace(id=1, username="alice"),
             )
 
         await task
@@ -310,7 +310,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("secret milvus response body", str(warning.call_args))
 
-        failed = self.service.get_run(username="alice", run_id=claimed.id)
+        failed = self.service.get_run(actor_id=1, run_id=claimed.id)
         response = RunResponse.model_validate(failed.__dict__)
         self.assertEqual(RunStatus.FAILED, failed.status)
         self.assertEqual("VECTOR_STORE_UNAVAILABLE", failed.error_code)
@@ -367,7 +367,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
         task = self.manager.spawn(run=claimed, runner=runner)
         await started.wait()
         cancelling = self.service.request_cancel(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
         )
         self.assertEqual(RunStatus.CANCELLING, cancelling.status)
@@ -376,7 +376,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await task
 
-        terminal = self.service.get_run(username="alice", run_id=claimed.id)
+        terminal = self.service.get_run(actor_id=1, run_id=claimed.id)
         self.assertEqual(RunStatus.CANCELLED, terminal.status)
         self.assertEqual("RUN_CANCELLED", terminal.error_code)
         self.assertEqual("运行已由用户取消。", terminal.error["message"])
@@ -418,7 +418,7 @@ class CancellationTests(unittest.IsolatedAsyncioTestCase):
 
         await self.manager.execute(run=claimed, runner=runner)
 
-        failed = self.service.get_run(username="alice", run_id=claimed.id)
+        failed = self.service.get_run(actor_id=1, run_id=claimed.id)
         self.assertEqual("RUN_EXECUTION_FAILED", failed.error_code)
         self.assertEqual("运行失败，请稍后重试。", failed.error["message"])
         self.assertNotIn("secret", str(failed.error))

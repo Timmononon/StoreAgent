@@ -64,7 +64,17 @@ def test_merged_partial_branches_are_assessed_against_the_whole_question(
         assert result["rag_trace"]["coverage_gap_questions"] == []
 
 
-def test_healthy_search_with_explicitly_no_usable_evidence_is_no_knowledge():
+@pytest.fixture
+def personal_context_id():
+    from tests.support import personal_rag_request
+
+    with personal_rag_request() as context_id:
+        yield context_id
+
+
+def test_healthy_search_with_explicitly_no_usable_evidence_is_no_knowledge(
+    personal_context_id,
+):
     pipeline = load_pipeline(
         retrieve_documents=lambda query, top_k=5: {
             "docs": [_doc("设备重 20 千克。")],
@@ -77,7 +87,11 @@ def test_healthy_search_with_explicitly_no_usable_evidence_is_no_knowledge():
         )
     )
     result = pipeline.checkpointless_rag_graph.invoke(
-        pipeline._initial_state("设备外壳的色号是多少？", tenant_id="tenant-a")
+        pipeline._initial_state(
+            "设备外壳的色号是多少？",
+            tenant_id="tenant-a",
+            runtime_context_id=personal_context_id,
+        )
     )
     assert result["route"] == "no_knowledge"
     assert result["retrieval_outcome"] == "NO_KNOWLEDGE"
@@ -112,7 +126,9 @@ def test_rejected_evidence_is_removed_from_both_answer_and_scoring(relevance, ro
     assert len(observation.initial_retrieved_chunks) == 1
 
 
-def test_unspecified_referent_uses_clarification_even_with_candidate_options():
+def test_unspecified_referent_uses_clarification_even_with_candidate_options(
+    personal_context_id,
+):
     pipeline = load_pipeline(
         retrieve_documents=lambda query, top_k=5: {
             "docs": [_doc("Atlas 和 Vega 的参数。")],
@@ -128,7 +144,11 @@ def test_unspecified_referent_uses_clarification_even_with_candidate_options():
         )
     )
     result = pipeline.checkpointless_rag_graph.invoke(
-        pipeline._initial_state("它的功率是多少？", tenant_id="tenant-a")
+        pipeline._initial_state(
+            "它的功率是多少？",
+            tenant_id="tenant-a",
+            runtime_context_id=personal_context_id,
+        )
     )
     assert result["route"] == "clarify"
     assert result["retrieval_status"] == "needs_clarification"
@@ -181,6 +201,7 @@ def test_judge_receives_expected_abstention_without_automatically_passing_it():
     }
     with patch.object(runtime_module, "run_rag_graph", return_value=result):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="eval-test",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,

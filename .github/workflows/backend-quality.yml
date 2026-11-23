@@ -21,6 +21,40 @@ env:
   SANDBOX_ENABLED: "false"
 
 jobs:
+  identity-quality:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        ports:
+          - 3306:3306
+        env:
+          MYSQL_DATABASE: storeagent_identity_test
+          MYSQL_USER: fixture
+          MYSQL_PASSWORD: ci-fixture-password
+          MYSQL_ROOT_PASSWORD: ci-only-root-password
+        options: --health-cmd="mysqladmin ping" --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Verify Spring authentication and MySQL concurrency
+        env:
+          IDENTITY_JDBC_URL: jdbc:mysql://127.0.0.1:3306/storeagent_identity_test?connectionTimeZone=UTC
+          IDENTITY_DB_USER: fixture
+          IDENTITY_DB_PASSWORD: ci-fixture-password
+          ACCESS_SIGNING_KEY: ci-browser-test-only-signing-material-0000001
+          ENGINE_SIGNING_KEY: ci-engine-test-only-signing-material-00000002
+          RATE_LIMIT_HMAC_KEY: ci-synthetic-throttling-material-0000000003
+          DIRECTORY_KEY: ci-synthetic-directory-material-000000000004
+          DIRECTORY_PORT: '18120'
+          ENGINE_PORT: '18083'
+          REDIS_URL: redis://127.0.0.1:6379/0
+          FRONTEND_DIST: frontend/dist
+        run: mvn -B -ntp -f identity/pom.xml verify
   backend-quality:
     runs-on: ubuntu-latest
     services:
@@ -78,16 +112,9 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg2://supermew_ci:ci-only-password@127.0.0.1:5432/supermew_ci
         run: |
-          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic upgrade 0019_rag_experiments
           uv run --no-sync alembic downgrade -1
           uv run --no-sync alembic upgrade head
-
-      - name: Verify cross-instance refresh rotation on PostgreSQL
-        env:
-          AUTH_POSTGRES_TEST_URL: postgresql+psycopg2://supermew_ci:ci-only-password@127.0.0.1:5432/supermew_ci
-        run: >-
-          uv run --no-sync pytest -q
-          tests/test_auth_postgres_integration.py
 
       - name: Rebuild committed RAG baseline
         run: |

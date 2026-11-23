@@ -409,6 +409,8 @@ def _response_headers(
     headers: Mapping[str, str] | None = None,
 ) -> dict[str, str] | None:
     merged = dict(headers or {})
+    if public.status_code == 401:
+        merged.setdefault("WWW-Authenticate", "Bearer")
     if public.retry_after is not None:
         value = public.retry_after
         merged["Retry-After"] = str(int(value) if value.is_integer() else value)

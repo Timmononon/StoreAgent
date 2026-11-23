@@ -174,12 +174,30 @@ class ModelControlService:
         self,
         *,
         required_roles: frozenset[ModelRole] = frozenset(),
+        owner_id: int | None = None,
+        for_evaluation: bool = False,
     ) -> ModelCatalogSnapshot:
-        assigned = self.repository.assignments()
+        # 平台默认角色只从已启用的 Profile 读取。
         enabled = {
-            role: profile for role, profile in assigned.items() if profile.enabled
+            role: ModelRuntimeSpec.from_profile(profile)
+            for role, profile in self.repository.assignments().items()
+            if profile.enabled
         }
-        # 已分配但被禁用的 Profile 同样视为缺失，不能进入运行快照。
+        if owner_id is not None and for_evaluation:
+            raise ValueError("An evaluation cannot use a personal model connection")
+        if owner_id is not None or for_evaluation:
+            roles = (
+                (ModelRole.EVALUATOR,)
+                if for_evaluation
+                else (ModelRole.ANSWER, ModelRole.FAST, ModelRole.GRADER)
+            )
+            connection = self.repository.connections.runtime_spec(
+                owner_id, self.settings.models.timeout_seconds
+            )
+            if connection is not None:
+                if not for_evaluation:
+                    enabled.pop(ModelRole.EVALUATOR, None)
+                enabled.update(dict.fromkeys(roles, connection))
         missing = sorted(role.value for role in required_roles.difference(enabled))
         if missing:
             raise AppError(
@@ -191,12 +209,8 @@ class ModelControlService:
                 stage="assignment",
                 safe_details={"missing_roles": missing},
             )
-        return build_model_catalog_snapshot(
-            {
-                role: ModelRuntimeSpec.from_profile(profile)
-                for role, profile in enabled.items()
-            }
-        )
+        # 将启用的 Assignment 转成独立快照，供新建 Run 冻结模型选择。
+        return build_model_catalog_snapshot(enabled)
 
     def control_plane(self) -> dict:
         profiles = self.repository.list_profiles()
@@ -205,6 +219,10 @@ class ModelControlService:
         return {
             "schema_version": 1,
             "catalog_hash": snapshot.catalog_hash,
+            "evaluation_connection_model": self.repository.connections.describe(None)[
+                "model_name"
+            ]
+            or None,
             "api_key_configured": bool(
                 self.settings.models.api_key.get_secret_value().strip()
             ),

@@ -385,7 +385,7 @@ class RunAgentExecutor:
     async def spawn_once(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
     ) -> asyncio.Task[None] | None:
         async with self._lock:
@@ -400,7 +400,7 @@ class RunAgentExecutor:
                 should_schedule_resume = False
                 try:
                     async with self._semaphore:
-                        await self.execute(username=username, run_id=run_id)
+                        await self.execute(actor_id=actor_id, run_id=run_id)
                 except Exception:
                     logger.exception("Run agent executor failed run_id=%s", run_id)
                 finally:
@@ -423,7 +423,7 @@ class RunAgentExecutor:
     async def resume_once(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         hitl_token: str,
         answer: str,
@@ -436,7 +436,7 @@ class RunAgentExecutor:
             if existing is not None and not existing.done():
                 if self._task_kinds.get(run_id) == "execute":
                     self._pending_resumes[run_id] = {
-                        "username": username,
+                        "actor_id": actor_id,
                         "run_id": run_id,
                         "hitl_token": hitl_token,
                         "answer": answer,
@@ -448,7 +448,7 @@ class RunAgentExecutor:
                 try:
                     async with self._semaphore:
                         await self.resume(
-                            username=username,
+                            actor_id=actor_id,
                             run_id=run_id,
                             hitl_token=hitl_token,
                             answer=answer,
@@ -467,7 +467,7 @@ class RunAgentExecutor:
             self._task_kinds[run_id] = "resume"
             return task
 
-    async def execute(self, *, username: str, run_id: str) -> None:
+    async def execute(self, *, actor_id: int, run_id: str) -> None:
         try:
             claimed = await asyncio.to_thread(
                 self.service.claim_run,
@@ -482,7 +482,7 @@ class RunAgentExecutor:
         async def runner(token: CancellationToken) -> RunExecutionOutcome:
             with self._runtime_scope() as runtime_factory:
                 snapshot = await self._load_execution_snapshot(
-                    username=username,
+                    actor_id=actor_id,
                     run_id=claimed.id,
                     fencing_token=claimed.fencing_token,
                 )
@@ -493,12 +493,12 @@ class RunAgentExecutor:
                 )
 
         await self._execute_claimed(claimed, runner)
-        await self._dispatch_next(username=username, thread_id=claimed.thread_id)
+        await self._dispatch_next(actor_id=actor_id, thread_id=claimed.thread_id)
 
     async def resume(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         hitl_token: str,
         answer: str,
@@ -507,7 +507,7 @@ class RunAgentExecutor:
         with self._runtime_scope() as runtime_factory:
             consumed = await asyncio.to_thread(
                 self.checkpoint_runner.checkpoints.consume_resume,
-                username=username,
+                actor_id=actor_id,
                 run_id=run_id,
                 hitl_token=hitl_token,
                 answer=answer,
@@ -521,7 +521,7 @@ class RunAgentExecutor:
 
             async def runner(token: CancellationToken) -> RunExecutionOutcome:
                 snapshot = await self._load_execution_snapshot(
-                    username=username,
+                    actor_id=actor_id,
                     run_id=run_id,
                     fencing_token=consumed.fencing_token,
                 )
@@ -556,18 +556,18 @@ class RunAgentExecutor:
                 )
 
             await self._execute_claimed(lease, runner)
-        await self._dispatch_next(username=username, thread_id=consumed.thread_id)
+        await self._dispatch_next(actor_id=actor_id, thread_id=consumed.thread_id)
 
     async def _load_execution_snapshot(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         fencing_token: int,
     ) -> RunExecutionSnapshot:
         return await asyncio.to_thread(
             self.repository.load_execution_snapshot,
-            username=username,
+            actor_id=actor_id,
             run_id=run_id,
             worker_id=self.worker_id,
             fencing_token=fencing_token,
@@ -583,6 +583,7 @@ class RunAgentExecutor:
         output_queue: asyncio.Queue = asyncio.Queue()
         context = RunRequestContext.for_stream(
             user_id=snapshot.username,
+            owner_id=snapshot.user_db_id,
             thread_id=snapshot.run.thread_id,
             output_queue=output_queue,
             model_snapshot=snapshot.model_snapshot,
@@ -692,6 +693,7 @@ class RunAgentExecutor:
         trace_queue: asyncio.Queue = asyncio.Queue()
         request_context = RunRequestContext.for_stream(
             user_id=snapshot.username,
+            owner_id=snapshot.user_db_id,
             thread_id=snapshot.run.thread_id,
             output_queue=output_queue,
             model_snapshot=snapshot.model_snapshot,
@@ -1066,15 +1068,15 @@ class RunAgentExecutor:
             fencing_token=run.fencing_token,
         )
 
-    async def _dispatch_next(self, *, username: str, thread_id: str) -> None:
+    async def _dispatch_next(self, *, actor_id: int, thread_id: str) -> None:
         next_run = await asyncio.to_thread(
             self.repository.find_pending,
-            username=username,
+            actor_id=actor_id,
             thread_id=thread_id,
         )
         if next_run is None:
             return
-        task = await self.spawn_once(username=username, run_id=next_run.id)
+        task = await self.spawn_once(actor_id=actor_id, run_id=next_run.id)
         if task is None:
             logger.warning("Pending Run was not dispatched run_id=%s", next_run.id)
 
@@ -1138,15 +1140,15 @@ class RunAgentExecutor:
         )
         for item in resumes:
             await self.resume_once(
-                username=item.username,
+                actor_id=item.actor_id,
                 run_id=item.run_id,
                 hitl_token=item.hitl_token,
                 answer=item.answer,
                 idempotency_key=item.idempotency_key,
             )
         pending = await asyncio.to_thread(self.repository.list_pending)
-        for username, run in pending:
-            await self.spawn_once(username=username, run_id=run.id)
+        for actor_id, run in pending:
+            await self.spawn_once(actor_id=actor_id, run_id=run.id)
 
 
 run_agent_executor = RunAgentExecutor()

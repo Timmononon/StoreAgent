@@ -80,14 +80,17 @@ test('renders the unauthenticated application shell and registration mode', asyn
 
   await expect(page).toHaveTitle('知识助手 · Knowledge Assistant');
   await expect(page.getByRole('status')).toContainText('正在恢复登录状态');
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '登录知识助手' })).toBeHidden();
   releaseRefresh();
   await expect(page.getByRole('heading', { name: '登录知识助手' })).toBeVisible();
+  await expect(page.locator('.sidebar')).toHaveCount(0);
   await expect(page.getByLabel('用户名')).toBeEditable();
   await expect(page.getByLabel('密码')).toBeEditable();
 
   await page.getByRole('button', { name: '还没有账号？创建一个' }).click();
   await expect(page.getByRole('heading', { name: '注册知识助手' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0);
   await expect(page.getByLabel('账号角色')).toBeVisible();
 });
 
@@ -266,6 +269,43 @@ test('returns from history to the chat draft without creating an empty Thread', 
   await page.goto('/');
   await expect(page.getByRole('button', { name: '历史对话', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '历史对话', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('heading', { name: '历史对话' })).toBeVisible();
+  await expect(page.locator('.chat-workspace')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '关闭历史对话' })).toHaveCount(0);
+  await page.getByRole('button', { name: '历史对话', exact: true }).click();
+  const history = page.getByRole('list', { name: '历史对话列表' });
+  await page.route('**/v1/threads/thread-existing/messages*', (route) =>
+    route.fulfill({
+      json: {
+        messages: [
+          {
+            id: 501,
+            thread_id: 'thread-existing',
+            role: 'user',
+            content: '上次保存的问题',
+            sequence: 1,
+            status: 'completed',
+          },
+        ],
+        previous_cursor: null,
+      },
+    })
+  );
+  await history.getByRole('button', { name: /已有对话/ }).click();
+  await expect(page.getByText('上次保存的问题', { exact: true })).toBeVisible();
+  const modes = page.getByRole('group', { name: '对话模式' });
+  await expect(modes.getByRole('button')).toHaveCount(2);
+  await modes.getByRole('button', { name: '知识库' }).click();
+  await expect(page.getByPlaceholder(/询问已上传文档/)).toBeVisible();
+  await page.getByRole('button', { name: '历史对话', exact: true }).click();
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeEnabled();
+  await page.route('**/v1/threads/thread-existing', (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    return route.fulfill({ json: { message: '对话已删除' } });
+  });
+  page.once('dialog', (dialog) => dialog.accept());
+  await history.getByRole('button', { name: '删除对话' }).click();
+  await expect(page.getByRole('heading', { name: '暂无历史记录' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '历史对话' })).toBeVisible();
 
   await page.getByRole('button', { name: '智能对话', exact: true }).click();

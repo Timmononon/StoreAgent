@@ -33,7 +33,8 @@
         type="button"
         :class="['nav-btn', { active: chatStore.activeNav === 'history' }]"
         aria-label="历史对话"
-        @click="onHistory"
+        :aria-current="chatStore.activeNav === 'history' ? 'page' : undefined"
+        @click="chatStore.activeNav = 'history'"
       >
         <i class="fa-solid fa-clock-rotate-left"></i>
         <span>历史对话</span>
@@ -44,6 +45,26 @@
       <button
         v-if="authStore.isAuthenticated"
         type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'settings' }]"
+        aria-label="我的知识库"
+        @click="chatStore.activeNav = 'settings'"
+      >
+        <i class="fa-regular fa-bookmark"></i>
+        <span>我的知识库</span>
+      </button>
+      <button
+        v-if="authStore.isAuthenticated"
+        type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'personal-model' }]"
+        aria-label="我的模型"
+        @click="chatStore.activeNav = 'personal-model'"
+      >
+        <i class="fa-solid fa-sliders" aria-hidden="true"></i><span>我的模型</span>
+      </button>
+      <span v-if="authStore.isAdmin" class="nav-group-label nav-group-admin">管理与评估</span>
+      <button
+        v-if="authStore.isAdmin"
+        type="button"
         :class="['nav-btn', { active: capabilityStore.centerOpen }]"
         aria-label="能力中心"
         @click="capabilityStore.openCenter"
@@ -51,16 +72,14 @@
         <i class="fa-solid fa-wand-magic-sparkles"></i>
         <span>能力中心</span>
       </button>
-      <span v-if="authStore.isAdmin" class="nav-group-label nav-group-admin">管理与评估</span>
       <button
         v-if="authStore.isAdmin"
         type="button"
-        :class="['nav-btn', { active: chatStore.activeNav === 'settings' }]"
-        aria-label="知识库"
-        @click="onSettings"
+        :class="['nav-btn', { active: chatStore.activeNav === 'users' }]"
+        aria-label="用户管理"
+        @click="onUsers"
       >
-        <i class="fa-regular fa-bookmark"></i>
-        <span>知识库</span>
+        <i class="fa-solid fa-users" aria-hidden="true"></i><span>用户管理</span>
       </button>
       <button
         v-if="authStore.isAdmin"
@@ -171,7 +190,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import ThemeToggle from '@/components/ThemeToggle.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
@@ -196,7 +215,6 @@ const capabilityStore = useCapabilityStore();
 const recentThreads = computed(() => threadStore.threads.slice(0, 4));
 
 const workspaceMeta = computed(() => {
-  if (!authStore.isAuthenticated) return '登录后连接私有知识';
   return (threadStore.threads.length || 0) + ' 个对话 · 私有';
 });
 
@@ -207,48 +225,14 @@ const userInitials = computed(() => {
   return name.slice(0, 2).toUpperCase();
 });
 
-const refreshThreads = async () => {
-  if (!authStore.isAuthenticated) return;
-  try {
-    await threadStore.fetchThreads();
-    chatStore.mergeCachedThreadsIntoHistory();
-  } catch {
-    threadStore.historyError ||= '最近对话同步失败，请稍后重试';
-  }
-};
-
-watch(
-  () => authStore.isAuthenticated,
-  (isAuthenticated) => {
-    if (isAuthenticated) refreshThreads();
-  },
-  { immediate: true }
-);
-
 const onNewChat = () => {
   void chatStore.handleNewChat();
 };
 
-const onHistory = async () => {
-  chatStore.activeNav = 'history';
-  threadStore.showHistorySidebar = !threadStore.showHistorySidebar;
-  if (threadStore.showHistorySidebar) {
-    try {
-      await threadStore.fetchThreads();
-      chatStore.mergeCachedThreadsIntoHistory();
-    } catch (error: any) {
-      alert(error.message);
-    }
-  }
-};
-
-const onSettings = () => {
-  if (!authStore.isAdmin) {
-    alert('仅管理员可访问文档管理');
-    return;
-  }
-  chatStore.activeNav = 'settings';
-  threadStore.showHistorySidebar = false;
+const onUsers = () => {
+  if (!authStore.isAdmin) return;
+  capabilityStore.closeCenter();
+  chatStore.activeNav = 'users';
 };
 
 const onModels = () => {
@@ -257,7 +241,6 @@ const onModels = () => {
     return;
   }
   chatStore.activeNav = 'models';
-  threadStore.showHistorySidebar = false;
 };
 
 const onCapabilitiesAdmin = () => {
@@ -267,7 +250,6 @@ const onCapabilitiesAdmin = () => {
   }
   capabilityStore.closeCenter();
   chatStore.activeNav = 'capabilities-admin';
-  threadStore.showHistorySidebar = false;
 };
 
 const onEvaluations = () => {
@@ -276,7 +258,6 @@ const onEvaluations = () => {
     return;
   }
   chatStore.activeNav = 'evaluations';
-  threadStore.showHistorySidebar = false;
 };
 
 const onLoadThread = async (threadId: string) => {
@@ -289,7 +270,6 @@ const onLoadThread = async (threadId: string) => {
 
 const onLogout = async () => {
   capabilityStore.reset();
-  threadStore.showHistorySidebar = false;
   await authStore.handleLogout();
 };
 

@@ -61,6 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_score_arguments(run, live=True)
     run.add_argument("--observations", required=True, type=Path)
     run.add_argument("--timeout-seconds", type=_positive_finite, default=60.0)
+    run.add_argument(
+        "--owner-id",
+        type=int,
+        required=True,
+        help="immutable administrator account ID for the evaluation corpus",
+    )
     run.add_argument("--user-id", default="rag_eval")
     return parser
 
@@ -132,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         corpus_id = args.corpus_id or dataset.name
         metadata = _metadata(
             live=args.command == "run",
+            owner_id=getattr(args, "owner_id", None),
             corpus_id=corpus_id,
             corpus_path=args.corpus_path,
             profile_id=args.profile_id,
@@ -147,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             bundle = LiveRagEvalAdapter(
                 timeout_seconds=args.timeout_seconds,
                 user_id=args.user_id,
+                owner_id=args.owner_id,
                 expected_index_id=args.index_id,
             ).execute(dataset)
             _write_observations(args.observations, bundle)
@@ -195,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
 def _metadata(
     *,
     live: bool,
+    owner_id: int | None = None,
     corpus_id: str,
     corpus_path: Path,
     profile_id: str,
@@ -205,7 +214,24 @@ def _metadata(
         from backend.env import load_env
 
         load_env()
+        from backend.auth.principal import current_role
+        from backend.core.errors import AppError
+
+        if owner_id is None or owner_id < 1:
+            raise RagEvalExecutionError(
+                "A valid administrator account ID is required for live evaluation"
+            )
+        try:
+            if current_role(owner_id) != "admin":
+                raise RagEvalExecutionError(
+                    "Administrator access is required for live evaluation"
+                )
+        except AppError as exc:
+            raise RagEvalExecutionError(
+                "Could not authorize the live evaluation account"
+            ) from exc
         profile = live_rag_profile_snapshot(
+            owner_id=owner_id,
             profile_id=profile_id,
             index_id=index_id,
         )
