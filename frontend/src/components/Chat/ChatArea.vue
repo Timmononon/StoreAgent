@@ -11,28 +11,7 @@
             <span>{{ contextSyncLabel }}</span>
           </span>
         </div>
-        <div class="chat-header-actions">
-          <button
-            type="button"
-            title="打开命令面板 (⌘K)"
-            aria-label="打开命令面板"
-            @click="capabilityStore.openPalette"
-          >
-            <i class="fa-solid fa-wand-magic-sparkles"></i>
-          </button>
-          <button type="button" title="历史对话" aria-label="打开历史对话" @click="openHistory">
-            <i class="fa-solid fa-clock-rotate-left"></i>
-          </button>
-          <button
-            type="button"
-            title="清空当前对话"
-            aria-label="清空当前对话"
-            :disabled="threadStore.isDeletingThread(chatStore.threadId)"
-            @click="chatStore.handleClearChat"
-          >
-            <i class="fa-regular fa-trash-can"></i>
-          </button>
-        </div>
+        <ChatModePicker v-if="chatStore.messages.length" compact />
       </header>
 
       <div
@@ -99,17 +78,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUpdate, onMounted, ref, watch } from 'vue';
 import WelcomeScreen from './WelcomeScreen.vue';
+import ChatModePicker from './ChatModePicker.vue';
 import MessageItem from './MessageItem.vue';
 import ChatInput from './ChatInput.vue';
 import KnowledgeContextPanel from './KnowledgeContextPanel.vue';
 import { useChatStore } from '@/stores/chat';
 import { useThreadStore } from '@/stores/threads';
-import { useCapabilityStore } from '@/stores/capabilities';
 import type { Message } from '@/types/chat';
 
 const chatStore = useChatStore();
 const threadStore = useThreadStore();
-const capabilityStore = useCapabilityStore();
 const chatContainerRef = ref<HTMLDivElement | null>(null);
 const messageItemRefs = ref<any[]>([]);
 const preservingOlderScroll = ref(false);
@@ -178,17 +156,6 @@ const scrollToChunk = async (msgIndex: number, chunkIndex: number) => {
     chunkEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
     chunkEl.classList.add('highlight-chunk');
     window.setTimeout(() => chunkEl.classList.remove('highlight-chunk'), 2000);
-  }
-};
-
-const openHistory = async () => {
-  chatStore.activeNav = 'history';
-  threadStore.showHistorySidebar = true;
-  try {
-    await threadStore.fetchThreads();
-    chatStore.mergeCachedThreadsIntoHistory();
-  } catch (error: any) {
-    alert(error.message);
   }
 };
 

@@ -137,12 +137,12 @@ function createLocalStorageMock() {
   };
 }
 
-function setupStores(threadId = 'thread-1') {
+function setupStores(threadId = 'thread-1', role: 'user' | 'admin' = 'user') {
   setActivePinia(createPinia());
   installAuthSession({
     access_token: 'test-token',
     username: 'tester',
-    role: 'user',
+    role,
   });
   const authStore = useAuthStore();
   const chatStore = useChatStore();
@@ -305,7 +305,6 @@ describe('durable chat projection', () => {
   it('returns from history to a local draft without creating an empty Thread', async () => {
     const { chatStore, threadStore } = setupStores('thread-1');
     chatStore.activeNav = 'history';
-    threadStore.showHistorySidebar = true;
 
     await chatStore.handleNewChat();
 
@@ -314,7 +313,6 @@ describe('durable chat projection', () => {
     expect(chatStore.threadId).toBe('');
     expect(chatStore.messages).toEqual([]);
     expect(chatStore.activeNav).toBe('newChat');
-    expect(threadStore.showHistorySidebar).toBe(false);
   });
 
   it('keeps the user-facing prompt clean while activating Web Research for the Run', async () => {
@@ -550,28 +548,82 @@ describe('durable chat projection', () => {
     );
   });
 
-  it('restores the persisted Skill when reopening a Thread', async () => {
-    const { chatStore, capabilityStore } = setupStores();
-    installCapabilityCatalog();
-    vi.mocked(getThreadMessages).mockResolvedValue({
-      messages: [
-        threadMessage(1, 'user', '/web-research\n旧问题', {
-          run_id: 'run-history',
-          skill_name: 'web-research',
-        }),
-        threadMessage(2, 'assistant', '旧回答', {
-          run_id: 'run-history',
-          skill_name: 'web-research',
-        }),
-      ],
-      previous_cursor: null,
-    });
+  it.each(['admin', 'user'] as const)(
+    'restores historical messages and role-appropriate composition for %s',
+    async (role) => {
+      const { chatStore, capabilityStore } = setupStores('thread-1', role);
+      installCapabilityCatalog();
+      vi.mocked(getThreadMessages).mockResolvedValue({
+        messages: [
+          threadMessage(1, 'user', '/web-research\n旧问题', {
+            run_id: 'run-history',
+            skill_name: 'web-research',
+          }),
+          threadMessage(2, 'assistant', '旧回答', {
+            run_id: 'run-history',
+            skill_name: 'web-research',
+          }),
+        ],
+        previous_cursor: null,
+      });
 
-    await chatStore.loadThread('thread-1');
+      await chatStore.loadThread('thread-1');
 
-    expect(capabilityStore.selectedSkillName).toBe('web-research');
-    expect(chatStore.messages[0].skillName).toBe('web-research');
-    expect(chatStore.messages[0].text).toBe('旧问题');
+      expect(capabilityStore.selectedSkillName).toBe(role === 'admin' ? 'web-research' : null);
+      expect(chatStore.messages[0].skillName).toBe('web-research');
+      expect(chatStore.messages[0].text).toBe('旧问题');
+    }
+  );
+
+  it('keeps the history page open when a previous message request finishes', async () => {
+    const { chatStore } = setupStores();
+    let finish!: (page: Awaited<ReturnType<typeof getThreadMessages>>) => void;
+    vi.mocked(getThreadMessages).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const loading = chatStore.loadThread('thread-1');
+    chatStore.activeNav = 'history';
+    finish({ messages: [threadMessage(1, 'user', '原对话')], previous_cursor: null });
+    await loading;
+    expect(chatStore.activeNav).toBe('history');
+    expect(chatStore.messagesByThread['thread-1'][0].text).toBe('原对话');
+  });
+
+  it('keeps the selected page when a new Thread is allocated in the background', async () => {
+    const { chatStore } = setupStores('');
+    let finish!: (thread: Awaited<ReturnType<typeof createThread>>) => void;
+    vi.mocked(createThread).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const creating = chatStore.createNewThread('第一条提问');
+    chatStore.activeNav = 'history';
+    finish(threadDetail('new-thread'));
+    await creating;
+    expect(chatStore.threadId).toBe('new-thread');
+    expect(chatStore.activeNav).toBe('history');
+  });
+
+  it('discards messages returned after the account has changed', async () => {
+    const { chatStore } = setupStores();
+    let finish!: (page: Awaited<ReturnType<typeof getThreadMessages>>) => void;
+    vi.mocked(getThreadMessages).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const loading = chatStore.loadThread('thread-1');
+    installAuthSession({ access_token: 'new-account-token', username: 'other', role: 'user' });
+    chatStore.resetWorkspace();
+    finish({ messages: [threadMessage(1, 'user', '前一账号的消息')], previous_cursor: null });
+    await loading;
+    expect(chatStore.messagesByThread['thread-1']).toBeUndefined();
   });
 
   it('treats the latest general Run as an explicit null Skill selection', async () => {

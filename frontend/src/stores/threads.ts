@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { getAuthSession, isCurrentPrincipal } from '@/auth/session';
 import {
   createThread as createThreadRequest,
   deleteThread as deleteThreadRequest,
@@ -30,7 +31,6 @@ function toThreadListItem(thread: ThreadSummary | ThreadDetail): ThreadListItem 
 export const useThreadStore = defineStore('threads', {
   state: () => ({
     threads: [] as ThreadListItem[],
-    showHistorySidebar: false,
     historyLoading: false,
     historyError: '',
     deletingThreadIds: {} as Record<string, boolean>,
@@ -44,16 +44,19 @@ export const useThreadStore = defineStore('threads', {
 
   actions: {
     async fetchThreads() {
+      const session = getAuthSession();
       this.historyLoading = true;
       this.historyError = '';
       try {
-        this.threads = (await listThreads()).map(toThreadListItem);
+        const rows = await listThreads();
+        if (isCurrentPrincipal(session)) this.threads = rows.map(toThreadListItem);
       } catch (error) {
+        if (!isCurrentPrincipal(session)) return;
         const publicError = getPublicError(error);
         this.historyError = publicError.message;
         throw publicError;
       } finally {
-        this.historyLoading = false;
+        if (isCurrentPrincipal(session)) this.historyLoading = false;
       }
     },
 

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia';
+import { getAuthSession, isCurrentPrincipal } from '@/auth/session';
 import { getCapabilityCatalog } from '@/capabilities/capabilityClient';
 import { skillDisplayName, skillDisplaySummary } from '@/capabilities/skillPresentation';
 import type {
@@ -137,10 +138,12 @@ export const useCapabilityStore = defineStore('capabilities', {
 
   actions: {
     async fetchCatalog() {
+      const session = getAuthSession();
       this.loading = true;
       this.error = '';
       try {
         const catalog = await getCapabilityCatalog();
+        if (!isCurrentPrincipal(session)) return;
         this.catalog = catalog;
         const selected = this.selectedSkill;
         if (!approvalDraftMatches(this.pendingApprovalDraft, selected)) {
@@ -148,11 +151,12 @@ export const useCapabilityStore = defineStore('capabilities', {
         }
         return catalog;
       } catch (error) {
+        if (!isCurrentPrincipal(session)) return;
         const publicError = getPublicError(error);
         this.error = publicError.message;
         throw publicError;
       } finally {
-        this.loading = false;
+        if (isCurrentPrincipal(session)) this.loading = false;
       }
     },
 

@@ -1,39 +1,11 @@
 <template>
   <section class="auth-page">
-    <div class="auth-showcase">
-      <div class="auth-showcase-badge">
-        <i class="fa-solid fa-sparkles"></i>
-        <span>知识助手 · Knowledge Assistant</span>
-      </div>
-      <h2>查找知识，<br />找到依据。</h2>
-      <p>连接文档、检索信息，在一个工作台中完成有依据的问答。</p>
-      <div class="auth-feature-list">
-        <div>
-          <i class="fa-solid fa-magnifying-glass-chart"></i>
-          <span><strong>文档检索</strong><small>多来源资料统一查询</small></span>
-        </div>
-        <div>
-          <i class="fa-solid fa-diagram-project"></i>
-          <span><strong>复杂问答</strong><small>拆解问题，整合信息</small></span>
-        </div>
-        <div>
-          <i class="fa-regular fa-file-lines"></i>
-          <span><strong>可信引用</strong><small>答案与原始证据一一对齐</small></span>
-        </div>
-      </div>
-    </div>
-
     <div class="auth-panel">
       <div class="auth-panel-heading">
         <span class="auth-mini-logo" aria-hidden="true">
           <img :src="knowledgeMark" class="brand-mark-image" alt="" />
         </span>
-        <div>
-          <span class="auth-eyebrow">{{
-            authStore.authMode === 'login' ? 'Welcome back' : 'Create account'
-          }}</span>
-          <h1>{{ authStore.authMode === 'login' ? '登录知识助手' : '注册知识助手' }}</h1>
-        </div>
+        <h1>{{ authStore.authMode === 'login' ? '登录知识助手' : '注册知识助手' }}</h1>
       </div>
       <p class="auth-description">
         {{
@@ -117,7 +89,6 @@
         </button>
       </form>
 
-      <div class="auth-divider"><span>或者</span></div>
       <button class="auth-switch" type="button" @click="toggleAuthMode">
         {{ authStore.authMode === 'login' ? '还没有账号？创建一个' : '已有账号？返回登录' }}
       </button>

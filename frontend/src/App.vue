@@ -1,7 +1,10 @@
 <template>
-  <div class="app-page">
-    <div class="app-wrapper">
-      <Sidebar :theme="theme" @toggle-theme="toggleTheme" />
+  <div class="app-page" :class="{ 'guest-page': !inWorkspace }">
+    <div :class="inWorkspace ? 'app-wrapper' : 'auth-wrapper'">
+      <Sidebar v-if="inWorkspace" :theme="theme" @toggle-theme="toggleTheme" />
+      <div v-else class="auth-appearance">
+        <ThemeToggle :theme="theme" @toggle="toggleTheme" />
+      </div>
 
       <main class="main-content">
         <section
@@ -23,25 +26,27 @@
         <AuthPanel v-else-if="!authStore.isAuthenticated" />
 
         <template v-else>
-          <UserManagement v-if="chatStore.activeNav === 'users' && authStore.isAdmin" />
+          <HistoryPage v-if="chatStore.activeNav === 'history'" />
+          <UserManagement v-else-if="chatStore.activeNav === 'users' && authStore.isAdmin" />
           <DocumentSettings v-else-if="chatStore.activeNav === 'settings'" />
-          <section v-else-if="chatStore.activeNav === 'personal-model'" class="personal-model-page">
+          <div v-else-if="chatStore.activeNav === 'personal-model'" class="workspace-page">
             <ModelConnectionForm :key="authStore.currentUser?.username" scope="me" />
-          </section>
+          </div>
           <ModelCenter
             v-else-if="chatStore.activeNav === 'models' && authStore.isAdmin"
             :key="authStore.currentUser?.username"
           />
-          <CapabilityAdmin v-else-if="chatStore.activeNav === 'capabilities-admin'" />
+          <CapabilityAdmin
+            v-else-if="chatStore.activeNav === 'capabilities-admin' && authStore.isAdmin"
+          />
           <RagEvaluationWorkbench
             v-else-if="chatStore.activeNav === 'evaluations' && authStore.isAdmin"
           />
-          <template v-else>
-            <HistorySidebar />
-            <ChatArea />
+          <ChatArea v-else />
+          <template v-if="authStore.isAdmin">
+            <CapabilityCenter />
+            <CommandPalette />
           </template>
-          <CapabilityCenter />
-          <CommandPalette />
           <ApprovalDialog />
         </template>
       </main>
@@ -50,9 +55,10 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue';
 import Sidebar from '@/components/Sidebar.vue';
 import AuthPanel from '@/components/AuthPanel.vue';
+import ThemeToggle from '@/components/ThemeToggle.vue';
 
 import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
@@ -65,7 +71,7 @@ import { useModelStore } from '@/stores/models';
 import { useEvaluationStore } from '@/stores/evaluations';
 import knowledgeMark from '@/assets/images/knowledge-mark.svg';
 
-const HistorySidebar = defineAsyncComponent(() => import('@/components/HistorySidebar.vue'));
+const HistoryPage = defineAsyncComponent(() => import('@/components/HistoryPage.vue'));
 const ChatArea = defineAsyncComponent(() => import('@/components/Chat/ChatArea.vue'));
 const DocumentSettings = defineAsyncComponent(
   () => import('@/components/Documents/DocumentSettings.vue')
@@ -92,6 +98,7 @@ const ApprovalDialog = defineAsyncComponent(
 );
 
 const authStore = useAuthStore();
+const inWorkspace = computed(() => authStore.authResolved && authStore.isAuthenticated);
 const chatStore = useChatStore();
 const documentStore = useDocumentStore();
 const threadStore = useThreadStore();
@@ -119,18 +126,20 @@ const toggleTheme = () => {
 watch(theme, applyTheme, { immediate: true });
 
 watch(
-  () => authStore.currentUser?.username || null,
-  (username, previousUsername) => {
-    if (username === previousUsername) return;
+  [() => authStore.currentUser?.username, () => authStore.currentUser?.role],
+  ([username]) => {
     documentStore.resetForAccount();
     chatStore.resetWorkspace();
     threadStore.$reset();
     modelStore.reset();
     evaluationStore.reset();
     capabilityAdminStore.reset();
-    if (username) void capabilityStore.fetchCatalog().catch(() => undefined);
+    if (username) {
+      void chatStore.refreshHistory();
+      void capabilityStore.fetchCatalog().catch(() => undefined);
+    }
   },
-  { flush: 'sync' }
+  { flush: 'sync', immediate: true }
 );
 
 const handleUnauthorized = () => {
@@ -139,7 +148,7 @@ const handleUnauthorized = () => {
 };
 
 const handleGlobalShortcut = (event: KeyboardEvent) => {
-  if (!authStore.isAuthenticated) return;
+  if (!authStore.isAdmin) return;
   if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === 'k') {
     event.preventDefault();
     if (capabilityStore.approvalOpen) return;
@@ -149,7 +158,6 @@ const handleGlobalShortcut = (event: KeyboardEvent) => {
 
 const handleCapabilitySelected = () => {
   chatStore.activeNav = 'newChat';
-  threadStore.showHistorySidebar = false;
 };
 
 onMounted(async () => {
@@ -157,9 +165,6 @@ onMounted(async () => {
   window.addEventListener('keydown', handleGlobalShortcut);
   window.addEventListener('capability-selected', handleCapabilitySelected);
   await authStore.restoreSession();
-  if (authStore.isAuthenticated && !capabilityStore.catalog && !capabilityStore.loading) {
-    void capabilityStore.fetchCatalog().catch(() => undefined);
-  }
 });
 
 onUnmounted(() => {
@@ -170,12 +175,3 @@ onUnmounted(() => {
   evaluationStore.stopPolling();
 });
 </script>
-
-<style scoped>
-.personal-model-page {
-  width: 100%;
-  height: 100%;
-  padding: 25px;
-  overflow-y: auto;
-}
-</style>

@@ -5,6 +5,11 @@ test('ordinary user can save, revisit and clear only their own model connection'
 }) => {
   let saved = { configured: false, base_url: '', model_name: '' };
   const evaluationRequests: string[] = [];
+  await page.route('**/v1/capabilities', (route) =>
+    route.fulfill({
+      json: { schema_version: 1, catalog_hash: 'a'.repeat(64), skills: [], tools: [] },
+    })
+  );
   await page.route('**/auth/refresh', (route) =>
     route.fulfill({ json: { username: 'qa-user', role: 'user', access_token: 'fixture-token' } })
   );

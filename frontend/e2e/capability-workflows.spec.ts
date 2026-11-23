@@ -163,8 +163,28 @@ async function login(page: Page, role: 'user' | 'admin') {
   await page.getByLabel('用户名').fill(`${role}-tester`);
   await page.getByLabel('密码').fill('safe-password');
   await page.getByRole('button', { name: '进入工作台' }).click();
-  await expect(page.getByRole('button', { name: '能力中心', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
 }
+
+test('ordinary accounts can select only chat or knowledge and cannot open the capability dialogs', async ({
+  page,
+}) => {
+  await mockAuthenticatedShell(page, 'user');
+  await login(page, 'user');
+  const modes = page.getByRole('group', { name: '对话模式' });
+  await expect(modes.getByRole('button')).toHaveCount(2);
+  await modes.getByRole('button', { name: /知识库/ }).click();
+  await expect(page.getByPlaceholder(/询问已上传文档/)).toBeVisible();
+  await modes.getByRole('button', { name: /智能对话/ }).click();
+  await expect(page.getByPlaceholder(/向知识助手提问/)).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /能力中心|浏览全部能力与工具|打开命令面板|打开历史对话/ })
+  ).toHaveCount(0);
+  for (const shortcut of ['Control+k', 'Meta+k']) {
+    await page.keyboard.press(shortcut);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
 
 function sseBody(runId: string, threadId: string, events: Array<[string, object]>) {
   return events
@@ -187,6 +207,7 @@ function sseBody(runId: string, threadId: string, events: Array<[string, object]
 test('keeps capability selection available without the composer mode toolbar', async ({ page }) => {
   await mockAuthenticatedShell(page, 'admin');
   await login(page, 'admin');
+  await expect(page.getByRole('group', { name: '对话模式' }).getByRole('button')).toHaveCount(2);
 
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: '能力命令面板' });
@@ -205,7 +226,7 @@ test('keeps capability selection available without the composer mode toolbar', a
 test('discovers Skills, enters Web Research, and renders Tool timeline plus Artifact', async ({
   page,
 }) => {
-  await mockAuthenticatedShell(page, 'user');
+  await mockAuthenticatedShell(page, 'admin');
   let createRequest: Record<string, unknown> | null = null;
   const runId = 'run_web_product';
 
@@ -258,14 +279,13 @@ test('discovers Skills, enters Web Research, and renders Tool timeline plus Arti
     });
   });
 
-  await login(page, 'user');
+  await login(page, 'admin');
   await page.getByRole('button', { name: '能力中心' }).click();
   const center = page.getByRole('dialog', { name: '能力中心' });
   await expect(center).toBeVisible();
   const sqlCard = center.locator('article').filter({ hasText: '数据分析' });
-  await expect(sqlCard.getByText('权限不足')).toBeVisible();
   await expect(sqlCard.getByText('角色：admin')).toBeVisible();
-  await expect(sqlCard.getByRole('button', { name: '使用' })).toBeDisabled();
+  await expect(sqlCard.getByRole('button', { name: '使用' })).toBeEnabled();
   const webCard = center.locator('article').filter({ hasText: '网页调研' });
   await webCard.getByRole('button', { name: '使用' }).click();
 
@@ -375,7 +395,7 @@ test('keeps the live Tool timeline reachable on a narrow screen before message o
 }) => {
   await page.setViewportSize({ width: 1181, height: 900 });
   await mockAuthenticatedShell(page, 'user');
-  const runId = 'run_web_mobile_live';
+  const runId = 'run_knowledge_mobile_live';
 
   await page.route('**/v1/threads/*/runs/stream', async (route) => {
     const threadId = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3]);
@@ -389,17 +409,17 @@ test('keeps the live Tool timeline reachable on a narrow screen before message o
       body: sseBody(runId, threadId, [
         ['run.created', { status: 'queued', user_message_id: 401, assistant_message_id: 402 }],
         ['run.started', {}],
-        ['tool.started', { tool_name: 'web_search', tool_call_id: 'call_mobile_web' }],
+        ['tool.started', { tool_name: 'search_knowledge_base', tool_call_id: 'call_mobile_kb' }],
       ]),
     });
   });
 
   await login(page, 'user');
   await page
-    .locator('.welcome-mode-grid')
-    .getByRole('button', { name: /网页调研/ })
+    .getByRole('group', { name: '对话模式' })
+    .getByRole('button', { name: /知识库/ })
     .click();
-  await page.getByPlaceholder(/描述要调研的公开问题/).fill('持续观察公开发布');
+  await page.getByPlaceholder(/询问已上传文档/).fill('查找文档里的发布说明');
   await page.getByRole('button', { name: '发送消息' }).click();
 
   const liveInspector = page.locator('.message-run-inspector.is-pre-delta');
@@ -410,7 +430,7 @@ test('keeps the live Tool timeline reachable on a narrow screen before message o
     await page.setViewportSize({ width, height: 900 });
     await expect(page.locator('.knowledge-context')).toBeHidden();
     await expect(liveInspector).toBeVisible();
-    await expect(liveInspector.getByText('web_search开始执行')).toBeVisible();
+    await expect(liveInspector.getByText('search_knowledge_base开始执行')).toBeVisible();
   }
   await expect(page.locator('.bot-message .thinking-content')).toBeVisible();
 });

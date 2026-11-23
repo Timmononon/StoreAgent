@@ -1,38 +1,48 @@
 <template>
-  <div v-if="threadStore.showHistorySidebar" class="history-backdrop" @click.self="closeHistory">
-    <aside class="history-sidebar">
-      <div class="history-header">
+  <section class="workspace-page" aria-labelledby="history-title">
+    <div class="workspace-page-body">
+      <header class="history-header">
         <div>
-          <span class="panel-eyebrow">Conversation memory</span>
-          <h2>历史对话</h2>
+          <h1 id="history-title">历史对话</h1>
+          <p v-if="threadStore.threads.length">共 {{ threadStore.threads.length }} 个对话</p>
         </div>
-        <button type="button" class="close-btn" aria-label="关闭历史对话" @click="closeHistory">
-          <i class="fa-solid fa-xmark"></i>
-        </button>
-      </div>
-
-      <div class="history-summary">
-        <span
-          ><strong>{{ threadStore.threads.length }}</strong> 个对话</span
+        <button
+          type="button"
+          class="history-refresh"
+          :disabled="threadStore.historyLoading"
+          @click="chatStore.refreshHistory()"
         >
-        <button type="button" :disabled="threadStore.historyLoading" @click="refreshThreads">
-          <i class="fa-solid fa-rotate" :class="{ 'fa-spin': threadStore.historyLoading }"></i>
+          <i
+            class="fa-solid fa-rotate"
+            aria-hidden="true"
+            :class="{ 'fa-spin': threadStore.historyLoading }"
+          ></i>
           刷新
         </button>
-      </div>
+      </header>
 
       <p v-if="threadStore.historyError" class="operation-notice" role="status" aria-live="polite">
         历史对话同步失败：{{ threadStore.historyError }}
       </p>
 
-      <div class="history-list">
-        <div v-if="threadStore.threads.length === 0" class="empty-history">
-          <img :src="emptyHistory" class="empty-illustration empty-history-illustration" alt="" />
-          <h3>暂无历史记录</h3>
-          <p>开始新对话后，可以在这里查看和继续。</p>
-        </div>
+      <div
+        v-if="!threadStore.threads.length && threadStore.historyLoading"
+        class="empty-history"
+        role="status"
+      >
+        正在加载历史对话…
+      </div>
+      <div
+        v-else-if="!threadStore.threads.length && !threadStore.historyError"
+        class="empty-history"
+      >
+        <img :src="emptyHistory" class="empty-illustration empty-history-illustration" alt="" />
+        <h3>暂无历史记录</h3>
+        <p>开始新对话后，可以在这里查看和继续。</p>
+      </div>
 
-        <article
+      <ul v-if="threadStore.threads.length" class="history-list" aria-label="历史对话列表">
+        <li
           v-for="thread in threadStore.threads"
           :key="thread.thread_id"
           :class="['history-item', { active: thread.thread_id === chatStore.threadId }]"
@@ -50,7 +60,7 @@
                   >终止中</span
                 >
                 <span v-else-if="thread.isStreaming" class="thread-status">生成中</span>
-                <span>{{ formatDate(thread.updated_at) }}</span>
+                <time :datetime="thread.updated_at">{{ formatDate(thread.updated_at) }}</time>
               </span>
             </span>
           </button>
@@ -70,13 +80,14 @@
               "
             ></i>
           </button>
-        </article>
-      </div>
-    </aside>
-  </div>
+        </li>
+      </ul>
+    </div>
+  </section>
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue';
 import { useChatStore } from '@/stores/chat';
 import { useThreadStore } from '@/stores/threads';
 import { useRunsStore } from '@/stores/runs';
@@ -86,21 +97,7 @@ const chatStore = useChatStore();
 const threadStore = useThreadStore();
 const runsStore = useRunsStore();
 
-const closeHistory = () => {
-  threadStore.showHistorySidebar = false;
-  if (chatStore.activeNav === 'history') {
-    chatStore.activeNav = 'newChat';
-  }
-};
-
-const refreshThreads = async () => {
-  try {
-    await threadStore.fetchThreads();
-    chatStore.mergeCachedThreadsIntoHistory();
-  } catch {
-    threadStore.historyError ||= '历史对话同步失败，请稍后重试';
-  }
-};
+onMounted(() => chatStore.refreshHistory());
 
 const onLoadThread = async (threadId: string) => {
   try {
@@ -126,7 +123,7 @@ const onDeleteThread = async (threadId: string) => {
     await threadStore.deleteThread(threadId);
     chatStore.removeThreadState(threadId);
     if (chatStore.threadId === threadId) {
-      chatStore.handleNewChat();
+      chatStore.resetDraft();
     } else {
       chatStore.mergeCachedThreadsIntoHistory();
     }
