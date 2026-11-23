@@ -38,6 +38,7 @@ uv run python scripts/evaluate_rag.py run \
   --observations .artifacts/rag-eval/live-observations.json \
   --report .artifacts/rag-eval/live-report.json \
   --markdown .artifacts/rag-eval/live-report.md \
+  --owner-id "$ADMIN_ACCOUNT_ID" \
   --profile-id local-orion-eval-v1 \
   --index-id your-index-manifest-or-collection-version \
   --timeout-seconds 60

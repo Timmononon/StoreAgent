@@ -65,6 +65,10 @@ class RagEvaluationRepository:
             )
         return user
 
+    def account_id(self, username: str) -> int:
+        with self._session_factory() as db:
+            return self._user(db, username).id
+
     @staticmethod
     def _dataset_record(
         row: RagEvaluationDatasetRow,
@@ -735,6 +739,7 @@ class RagEvaluationRepository:
                     .scalar()
                 )
                 return ClaimedRagEvaluationJob(
+                    owner_id=job.created_by_user_id,
                     job=self._job_record(job, dataset, creator),
                     dataset=self._dataset_record(dataset, dataset_creator),
                     cases=tuple(self._case_record(row) for row in cases),

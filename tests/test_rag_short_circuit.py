@@ -109,11 +109,7 @@ def load_pipeline(
         REPO_ROOT / "backend" / "rag" / "pipeline.py",
     )
     module = importlib.util.module_from_spec(spec)
-    runtime_spec = importlib.util.spec_from_file_location(
-        "backend.rag.runtime_context",
-        REPO_ROOT / "backend" / "rag" / "runtime_context.py",
-    )
-    runtime_module = importlib.util.module_from_spec(runtime_spec)
+    runtime_module = importlib.import_module("backend.rag.runtime_context")
     outcomes_spec = importlib.util.spec_from_file_location(
         "backend.rag.outcomes",
         REPO_ROOT / "backend" / "rag" / "outcomes.py",
@@ -135,7 +131,6 @@ def load_pipeline(
             "backend.rag.evidence": evidence_module,
         },
     ):
-        runtime_spec.loader.exec_module(runtime_module)
         outcomes_spec.loader.exec_module(outcomes_module)
         evidence_spec.loader.exec_module(evidence_module)
         spec.loader.exec_module(module)
@@ -174,6 +169,7 @@ class RagShortCircuitTests(unittest.TestCase):
             user_id="u",
             thread_id="s",
             tenant_id="tenant-a",
+            owner_id=7,
         )
 
     def test_two_tenants_keep_initial_retrieval_scoped_to_their_context(self):
@@ -204,6 +200,7 @@ class RagShortCircuitTests(unittest.TestCase):
         results = {}
         for tenant_id in ("tenant-a", "tenant-b"):
             ctx = RunRequestContext.for_sync(
+                owner_id=7,
                 user_id="u",
                 thread_id=f"thread-{tenant_id}",
                 tenant_id=tenant_id,
@@ -230,7 +227,9 @@ class RagShortCircuitTests(unittest.TestCase):
                 (query, top_k, kwargs)
             )
         )
-        ctx = RunRequestContext.for_sync(user_id="u", thread_id="tenantless")
+        ctx = RunRequestContext.for_sync(
+            owner_id=7, user_id="u", thread_id="tenantless"
+        )
         try:
             with self.assertRaisesRegex(ValueError, "tenant_id"):
                 pipeline.run_rag_graph("scoped question", ctx)
@@ -279,11 +278,13 @@ class RagShortCircuitTests(unittest.TestCase):
         )
         pipeline._get_grader_model = lambda *_: FakeStructuredModel(grade)
         ctx_a = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="u",
             thread_id="thread-a",
             tenant_id="tenant-a",
         )
         ctx_b = RunRequestContext.for_sync(
+            owner_id=7,
             user_id="u",
             thread_id="thread-b",
             tenant_id="tenant-b",
@@ -547,7 +548,14 @@ class RagShortCircuitTests(unittest.TestCase):
 
         self.assertEqual(3, result.get("rag_trace", {}).get("sub_agent_count"))
         self.assertEqual(
-            [{"tenant_id": "tenant-a", "deadline": None, "cancellation": None}],
+            [
+                {
+                    "tenant_id": "tenant-a",
+                    "owner_id": 7,
+                    "deadline": None,
+                    "cancellation": None,
+                }
+            ],
             catalog_calls,
         )
         self.assertEqual([snapshot, snapshot, snapshot], retrieval_snapshots)

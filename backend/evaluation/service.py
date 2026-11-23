@@ -81,10 +81,12 @@ class RagEvaluationService:
                 stage="experiment",
             )
         experiment_snapshot = (
-            self._freeze_experiment(experiment) if experiment else None
+            self._freeze_experiment(experiment, self.repository.account_id(username))
+            if experiment
+            else None
         )
         model_snapshot = self.model_control.runtime_snapshot(
-            required_roles=frozenset(ModelRole)
+            required_roles=frozenset(ModelRole), for_evaluation=True
         )
         return self.repository.create_job(
             username=username,
@@ -97,7 +99,7 @@ class RagEvaluationService:
         )
 
     def _freeze_experiment(
-        self, request: RagExperimentRequest
+        self, request: RagExperimentRequest, owner_id: int
     ) -> RagExperimentSnapshot:
         from backend.evaluation.experiments import experiment_definition
 
@@ -114,6 +116,7 @@ class RagEvaluationService:
         snapshot = scope.resolve(
             tenant_id=self.settings.app.default_tenant_id,
             knowledge_base_id=request.knowledge_base_id,
+            owner_id=owner_id,
         )
         if (
             not snapshot.targets
@@ -156,7 +159,10 @@ class RagEvaluationService:
         from backend.evaluation.experiments import comparison_design
 
         comparison_design([item.name for item in experiments])
-        snapshots = tuple(self._freeze_experiment(request) for request in experiments)
+        owner_id = self.repository.account_id(username)
+        snapshots = tuple(
+            self._freeze_experiment(request, owner_id) for request in experiments
+        )
         if (
             len(
                 {
@@ -179,7 +185,7 @@ class RagEvaluationService:
         ):
             raise ValueError("comparison scope changed during preflight")
         model_snapshot = self.model_control.runtime_snapshot(
-            required_roles=frozenset(ModelRole)
+            required_roles=frozenset(ModelRole), for_evaluation=True
         )
         # Experiments report measurements; they do not relax or replace release gates.
         policy = RagEvalGatePolicy(required_provenance="live_rag", k_values=(5, 10))

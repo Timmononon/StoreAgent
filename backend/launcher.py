@@ -47,21 +47,34 @@ def build_service_commands(
     host: str,
     port: int,
     reload_enabled: bool,
-) -> tuple[ServiceCommand, ServiceCommand, ServiceCommand]:
-    api_argv = [
+    engine_port: int = 18083,
+) -> tuple[ServiceCommand, ...]:
+    engine_argv = [
         python_executable,
         "-m",
         "uvicorn",
         "backend.app:app",
         "--host",
-        host,
+        "127.0.0.1",
         "--port",
-        str(port),
+        str(engine_port),
     ]
     if reload_enabled:
-        api_argv.append("--reload")
+        engine_argv.append("--reload")
     return (
-        ServiceCommand(name="api", argv=tuple(api_argv)),
+        ServiceCommand(
+            name="api",
+            argv=(
+                "java",
+                "-jar",
+                "identity/target/identity-1.0.0.jar",
+                f"--server.address={host}",
+                f"--server.port={port}",
+                f"--ENGINE_PORT={engine_port}",
+                f"--FRONTEND_DIST={PROJECT_ROOT / 'frontend' / 'dist'}",
+            ),
+        ),
+        ServiceCommand(name="engine", argv=tuple(engine_argv)),
         ServiceCommand(
             name="indexing-worker",
             argv=(
@@ -229,6 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         host=host,
         port=port,
         reload_enabled=args.reload_enabled,
+        engine_port=int(os.environ.get("ENGINE_PORT", "18083")),
     )
     return supervise_services(
         commands,

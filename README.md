@@ -1,5 +1,9 @@
 # StoreAgent 项目说明
 
+Spring Boot 是网站入口，登录和用户管理使用 MySQL。管理员可从侧栏搜索、停用或启用账号、调整角色、重置密码。服务器安装、启动与已有账号迁移步骤见[Spring 主后端部署](docs/runbooks/spring-identity.md)。
+
+每个登录账号都有「我的知识库」，可以上传、查看和删除自己的文档。聊天引用当前账号已发布的文档。管理员还可以进入「RAG 评估」，用自己的知识库运行评测。
+
 StoreAgent 是一个知识库优先、面向真实运行与评测的 Agent 平台。它以持久化 Thread、可恢复
 Run、版本化 Event、不可变 Document Version 和明确的 Provider 失败语义为核心，提供 RAG、
 HITL、RAG 效果评测以及可审计的 Skill / Tool 执行。
@@ -7,7 +11,7 @@ HITL、RAG 效果评测以及可审计的 Skill / Tool 执行。
 前端显示名称为“知识助手”，采用统一的书页图标；管理员导航按“工作空间”和“管理与评估”分组。
 
 项目与 Python 包名称为 **StoreAgent**，前端包为 `storeagent-frontend`；安装后的命令使用
-`storeagent-auth-cleanup`、`storeagent-indexing-worker` 和 `storeagent-registry`。本次更名保留
+`storeagent-indexing-worker` 和 `storeagent-registry`。本次更名保留
 现有认证、存储及部署标识，边界见[部署说明](docs/runbooks/deployment.md#项目名称与运行标识)。
 
 [![zread](https://img.shields.io/badge/Ask_Zread-_.svg?style=flat&color=00b0aa&labelColor=000000&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTYiIGhlaWdodD0iMTYiIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHBhdGggZD0iTTQuOTYxNTYgMS42MDAxSDIuMjQxNTZDMS44ODgxIDEuNjAwMSAxLjYwMTU2IDEuODg2NjQgMS42MDE1NiAyLjI0MDFWNC45NjAxQzEuNjAxNTYgNS4zMTM1NiAxLjg4ODEgNS42MDAxIDIuMjQxNTYgNS42MDAxSDQuOTYxNTZDNS4zMTUwMiA1LjYwMDEgNS42MDE1NiA1LjMxMzU2IDUuNjAxNTYgNC45NjAxVjIuMjQwMUM1LjYwMTU2IDEuODg2NjQgNS4zMTUwMiAxLjYwMDEgNC45NjE1NiAxLjYwMDFaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00Ljk2MTU2IDEwLjM5OTlIMi4yNDE1NkMxLjg4ODEgMTAuMzk5OSAxLjYwMTU2IDEwLjY4NjQgMS42MDE1NiAxMS4wMzk5VjEzLjc1OTlDMS42MDE1NiAxNC4xMTM0IDEuODg4MSAxNC4zOTk5IDIuMjQxNTYgMTQuMzk5OUg0Ljk2MTU2QzUuMzE1MDIgMTQuMzk5OSA1LjYwMTU2IDE0LjExMzQgNS42MDE1NiAxMy43NTk5VjExLjAzOTlDNS42MDE1NiAxMC42ODY0IDUuMzE1MDIgMTAuMzk5OSA0Ljk2MTU2IDEwLjM5OTlaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik0xMy43NTg0IDEuNjAwMUgxMS4wMzg0QzEwLjY4NSAxLjYwMDEgMTAuMzk4NCAxLjg4NjY0IDEwLjM5ODQgMi4yNDAxVjQuOTYwMUMxMC4zOTg0IDUuMzEzNTYgMTAuNjg1IDUuNjAwMSAxMS4wMzg0IDUuNjAwMUgxMy43NTg0QzE0LjExMTkgNS42MDAxIDE0LjM5ODQgNS4zMTM1NiAxNC4zOTg0IDQuOTYwMVYyLjI0MDFDMTQuMzk4NCAxLjg4NjY0IDE0LjExMTkgMS42MDAxIDEzLjc1ODQgMS42MDAxWiIgZmlsbD0iI2ZmZiIvPgo8cGF0aCBkPSJNNCAxMkwxMiA0TDQgMTJaIiBmaWxsPSIjZmZmIi8%2BCjxwYXRoIGQ9Ik00IDEyTDEyIDQiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPgo8L3N2Zz4K&logoColor=ffffff)](https://zread.ai/icey1287/SuperMew)
@@ -32,8 +36,8 @@ StoreAgent 不把一次聊天请求视为一个不可恢复的 HTTP 调用，而
   Dataset / Job / Case API、独立 Evaluation Worker 和前端评估工作台。
 - **认证与隔离**：浏览器 Access Token 只驻留内存，opaque Refresh Token 通过 HttpOnly Cookie
   轮换；RBAC、入口限流、Guardrail、SQL 只读边界和隔离 Sandbox 共同约束高风险能力。
-- **前后端形态**：后端使用 FastAPI、SQLAlchemy、PostgreSQL、Redis 与 Milvus；前端使用
-  Vite、Vue 3、TypeScript、Pinia 和 Axios，生产构建由 FastAPI 同源托管。
+- **前后端形态**：Spring Boot 负责账号与同源入口，Python Agent 使用 FastAPI、SQLAlchemy、PostgreSQL、Redis 与 Milvus；前端使用
+  Vite、Vue 3、TypeScript、Pinia 和 Axios，生产构建由 Spring Boot 同源托管。
 
 系统只保留 canonical Thread / Run / Event Interface。旧 `/chat`、`/chat/stream` 和 `/sessions`
 兼容入口已经移除，不再通过双写、双读或隐藏 fallback 维持第二套执行路径。
@@ -230,9 +234,9 @@ GPU 环境后续执行 `uv sync` 或 `uv run` 时都要保留 `--extra gpu`，�
 ./scripts/start.sh
 ```
 
-统一启动器会管理三个进程：
+统一启动器会管理四个进程：
 
-- FastAPI API
+- Spring Boot 公共入口与内部 FastAPI 业务引擎
 - 持久化索引 worker
 - RAG 评估 worker
 
@@ -255,13 +259,12 @@ GPU 环境后续执行 `uv sync` 或 `uv run` 时都要保留 `--extra gpu`，�
 
 ## 生产部署
 
-生产 Compose 同样只管理 PostgreSQL、Redis、etcd、MinIO、Milvus 和 Attu。API、索引 worker
+基础设施 Compose 维护 PostgreSQL、Redis、etcd、MinIO、Milvus 和 Attu。账号 MySQL 使用 `compose.identity.yml`。API、索引 worker
 和 RAG 评估 worker 必须由 systemd、Kubernetes 或等价 supervisor 分别管理，并使用同一版本
 代码与环境配置；API 和索引 worker 还必须共享持久化 `UPLOAD_DIR`。
 
-完整的 Secret、迁移、构建、三进程启动、健康检查、发布顺序和清理任务见
-[生产部署 Runbook](docs/runbooks/deployment.md)。不要使用 `python backend/app.py`；正式 API
-入口是 `uvicorn backend.app:app`。
+完整的 Secret、迁移、构建、多进程启动、健康检查、发布顺序和清理任务见
+[生产部署 Runbook](docs/runbooks/deployment.md)。公共入口运行 Spring Boot JAR。内部 Agent 引擎通过 Uvicorn 启动。
 
 ### 生产发布要点
 
@@ -272,8 +275,7 @@ GPU 环境后续执行 `uv sync` 或 `uv run` 时都要保留 `--extra gpu`，�
 - 发布前备份 PostgreSQL，执行 Alembic 迁移、schema current 校验、Registry 校验和前端构建。
 - 先启动索引 worker 与 RAG 评估 worker，再启动 API；通过 live、ready、登录、Thread/Run、知识库
   问答和最小 Evaluation Job 后再恢复入口。
-- Refresh ledger 清理不在 API 热路径执行，需要由 scheduler 周期运行
-  `python -m backend.auth.cleanup`。
+- Spring 定时清理已过保留期的 MySQL 会话记录。
 
 ## 能力配置与安全边界
 
@@ -297,7 +299,11 @@ pin、回滚和 Secret 规则见 [Skill / Tool Registry Runbook](docs/runbooks/s
 
 ### 模型控制面
 
-模型中心将“模型配置”和“运行时 Secret”分离：
+登录后可在侧栏的「我的模型」填写 OpenAI 兼容服务的公网 HTTPS 地址、模型名和 API Key。个人模型需支持流式输出和结构化输出，供本人新提问时回答、规划和判断证据。对话及检索到的相关片段会发送到所选服务。未配置时沿用平台默认模型。
+
+管理员在「模型中心 → 评测裁判模型」设置评测评分专用的连接与 Key。评测任务的回答、规划和证据判断使用平台配置。个人 Key 和评测专用 Key 由服务器加密保存，页面只显示配置状态。更换连接保留旧任务冻结的版本；点击「移除 Key 并恢复默认」会撤销该范围内全部已保存的 Key，新任务恢复平台默认，旧任务若再次调用已撤销的 Key 会报错。
+
+平台默认模型由管理员维护。
 
 - `ARK_API_KEY` 与 Provider endpoint Secret 保留在服务端环境中。
 - `MODEL`、`FAST_MODEL`、`GRADE_MODEL`、`EVALUATION_MODEL` 与 `BASE_URL` 只用于数据库尚未初始化时
@@ -403,13 +409,9 @@ ready 时 `/health/ready` 返回 503；关闭时不探测 Docker。发布、烟�
 获得锁后重新检查 generation、revocation tombstone 和 username 主体；Axios 只对仍属于同一
 Access Token 与 username 的 401 重试一次，避免旧账号请求复用新账号凭据。
 
-服务端 refresh 写路径按 `User → RefreshToken` 获取数据库锁，降低 rotate 与 logout-all 并发后
+服务端 refresh 写路径按 `accounts → refresh_sessions` 获取 MySQL 行锁，降低 rotate 与 logout-all 并发后
 残留活跃 token 的风险。ledger 在自然过期后继续保留
-`AUTH_REFRESH_LEDGER_RETENTION_DAYS`，用于审计与诊断，并由独立任务清理：
-
-```bash
-uv run --no-sync python -m backend.auth.cleanup
-```
+`AUTH_REFRESH_LEDGER_RETENTION_DAYS`，用于审计与诊断。Spring 在每日 03:15 UTC 执行清理。
 
 新注册和新密码统一写入 PBKDF2-SHA256。为了保留既有账号，登录边界仍会只读验证历史 bcrypt /
 bcrypt-sha256 哈希，并在成功签发凭据的同一事务中单向改写为 PBKDF2；这是一段可删除的一次性
@@ -452,7 +454,7 @@ Thread Run、知识检索、HITL resume、上传与 general API 使用独立 pol
 
 后端代码位于 `backend/`，统一使用 `from backend.xxx import ...`：
 
-- [backend/app.py](backend/app.py)：FastAPI 入口、生命周期、CORS、安全响应头、路由与生产静态资源
+- [backend/app.py](backend/app.py)：FastAPI 入口、生命周期、CORS、安全响应头、与内部业务路由
   挂载。
 - `api/`：HTTP 层。
   - [backend/api/router.py](backend/api/router.py)：health、auth、capabilities、models、evaluations、
@@ -518,7 +520,7 @@ npm run build
 ```
 
 `npm run dev` 默认监听 <http://localhost:3000> 并代理 API；`npm run build` 输出
-`frontend/dist/`，供 FastAPI 在生产模式下静态托管。
+`frontend/dist/`，供 Spring Boot 同源托管。
 
 ### 数据、迁移与评测资产
 
@@ -735,6 +737,7 @@ uv run --frozen python scripts/evaluate_rag.py run \
   --observations .artifacts/rag-eval/live-observations.json \
   --report .artifacts/rag-eval/live-report.json \
   --markdown .artifacts/rag-eval/live-report.md \
+  --owner-id "$ADMIN_ACCOUNT_ID" \
   --profile-id local-orion-eval-v1 \
   --index-id your-index-manifest-or-collection-version \
   --timeout-seconds 60

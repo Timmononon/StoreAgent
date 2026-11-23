@@ -31,8 +31,8 @@ def thread_environment():
     with session_factory.begin() as db:
         db.add_all(
             [
-                User(username="alice", password_hash="hash", role="user"),
-                User(username="bob", password_hash="hash", role="user"),
+                User(username="alice"),
+                User(username="bob"),
             ]
         )
     conversations = ThreadRepository(session_factory)
@@ -47,7 +47,7 @@ def test_create_generates_server_identity_and_normalizes_title(
 ) -> None:
     _, _, _, threads, _ = thread_environment
 
-    created = threads.create_thread(username="alice", title="  First   Thread  ")
+    created = threads.create_thread(actor_id=1, title="  First   Thread  ")
 
     assert created.thread_id.startswith("thread_")
     assert re.fullmatch(THREAD_ID_PATTERN, created.thread_id)
@@ -65,7 +65,7 @@ def test_internal_explicit_identity_uses_shared_validation(thread_environment) -
     _, _, _, threads, _ = thread_environment
 
     created = threads.create_thread(
-        username="alice",
+        actor_id=1,
         thread_id="customer.case:2026-01",
     )
     assert created.thread_id == "customer.case:2026-01"
@@ -73,17 +73,17 @@ def test_internal_explicit_identity_uses_shared_validation(thread_environment) -
 
     for invalid in ("-leading", "space id", "bad$id", "x" * 121):
         with pytest.raises(ValueError):
-            threads.create_thread(username="alice", thread_id=invalid)
+            threads.create_thread(actor_id=1, thread_id=invalid)
 
 
 def test_recent_messages_start_from_latest_and_page_backwards(
     thread_environment,
 ) -> None:
     _, _, conversations, threads, _ = thread_environment
-    threads.create_thread(username="alice", thread_id="thread_recent")
+    threads.create_thread(actor_id=1, thread_id="thread_recent")
     for index in range(1, 6):
         conversations.append_message(
-            "alice",
+            1,
             "thread_recent",
             MessageAppend(
                 role="human" if index % 2 else "ai",
@@ -92,18 +92,18 @@ def test_recent_messages_start_from_latest_and_page_backwards(
         )
 
     latest = threads.recent_messages(
-        username="alice",
+        actor_id=1,
         thread_id="thread_recent",
         limit=2,
     )
     older = threads.recent_messages(
-        username="alice",
+        actor_id=1,
         thread_id="thread_recent",
         before=latest.previous_cursor,
         limit=2,
     )
     oldest = threads.recent_messages(
-        username="alice",
+        actor_id=1,
         thread_id="thread_recent",
         before=older.previous_cursor,
         limit=2,
@@ -121,11 +121,11 @@ def test_recent_messages_start_from_latest_and_page_backwards(
 
 def test_recent_messages_enforces_thread_ownership(thread_environment) -> None:
     _, _, _, threads, _ = thread_environment
-    threads.create_thread(username="alice", thread_id="thread_private")
+    threads.create_thread(actor_id=1, thread_id="thread_private")
 
     with pytest.raises(AppError) as raised:
         threads.recent_messages(
-            username="bob",
+            actor_id=2,
             thread_id="thread_private",
         )
 
@@ -136,10 +136,10 @@ def test_thread_list_aggregates_active_run_without_n_plus_one(
     thread_environment,
 ) -> None:
     engine, _, _, threads, run_repository = thread_environment
-    threads.create_thread(username="alice", thread_id="thread_active")
-    threads.create_thread(username="alice", thread_id="thread_idle")
+    threads.create_thread(actor_id=1, thread_id="thread_active")
+    threads.create_thread(actor_id=1, thread_id="thread_idle")
     RunService(run_repository, model_control=static_model_control).create_run(
-        username="alice",
+        actor_id=1,
         thread_id="thread_active",
         message="question",
         idempotency_key="request-1",
@@ -152,7 +152,7 @@ def test_thread_list_aggregates_active_run_without_n_plus_one(
 
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        summaries = threads.list_threads(username="alice")
+        summaries = threads.list_threads(actor_id=1)
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
@@ -181,7 +181,7 @@ def test_delete_fails_closed_for_every_nonterminal_status(
 ) -> None:
     _, session_factory, _, threads, _ = thread_environment
     thread_id = f"thread_{run_status}"
-    threads.create_thread(username="alice", thread_id=thread_id)
+    threads.create_thread(actor_id=1, thread_id=thread_id)
     with session_factory.begin() as db:
         user = db.query(User).filter(User.username == "alice").one()
         thread = db.query(Thread).filter(Thread.thread_id == thread_id).one()
@@ -197,7 +197,7 @@ def test_delete_fails_closed_for_every_nonterminal_status(
         )
 
     with pytest.raises(AppError) as raised:
-        threads.delete_thread(username="alice", thread_id=thread_id)
+        threads.delete_thread(actor_id=1, thread_id=thread_id)
 
     assert raised.value.code == ErrorCode.RUN_ACTIVE
     assert raised.value.safe_details["active_run_status"] == run_status
@@ -207,9 +207,9 @@ def test_delete_is_owner_scoped_and_allows_terminal_history(
     thread_environment,
 ) -> None:
     _, session_factory, _, threads, _ = thread_environment
-    threads.create_thread(username="alice", thread_id="thread_owned")
+    threads.create_thread(actor_id=1, thread_id="thread_owned")
 
-    assert threads.delete_thread(username="bob", thread_id="thread_owned") is False
+    assert threads.delete_thread(actor_id=2, thread_id="thread_owned") is False
     with session_factory() as db:
         assert db.query(Thread).filter(Thread.thread_id == "thread_owned").count() == 1
 
@@ -227,7 +227,7 @@ def test_delete_is_owner_scoped_and_allows_terminal_history(
             )
         )
 
-    assert threads.delete_thread(username="alice", thread_id="thread_owned") is True
+    assert threads.delete_thread(actor_id=1, thread_id="thread_owned") is True
 
 
 def test_run_requires_owned_thread_and_versions_only_appended_messages(
@@ -238,16 +238,16 @@ def test_run_requires_owned_thread_and_versions_only_appended_messages(
 
     with pytest.raises(AppError) as missing:
         runs.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread_missing",
             message="first question",
             idempotency_key="request-missing",
         )
     assert missing.value.code == ErrorCode.NOT_FOUND
 
-    threads.create_thread(username="alice", thread_id="thread_rounds")
+    threads.create_thread(actor_id=1, thread_id="thread_rounds")
     first = runs.create_run(
-        username="alice",
+        actor_id=1,
         thread_id="thread_rounds",
         message="first question",
         idempotency_key="request-1",
@@ -259,7 +259,7 @@ def test_run_requires_owned_thread_and_versions_only_appended_messages(
         fencing_token=claimed_first.fencing_token,
     )
     second = runs.create_run(
-        username="alice",
+        actor_id=1,
         thread_id="thread_rounds",
         message="second question",
         idempotency_key="request-2",
@@ -280,7 +280,7 @@ def test_run_requires_owned_thread_and_versions_only_appended_messages(
 
     with pytest.raises(AppError) as other_owner:
         runs.create_run(
-            username="bob",
+            actor_id=2,
             thread_id="thread_rounds",
             message="intrusion",
             idempotency_key="request-bob",

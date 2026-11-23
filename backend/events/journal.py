@@ -126,14 +126,14 @@ class RunEventJournal:
             data=row.payload_json or {},
         )
 
-    def assert_access(self, *, username: str, run_id: str) -> str:
+    def assert_access(self, *, actor_id: int, run_id: str) -> str:
         db = self._session_factory()
         try:
             row = (
                 db.query(Thread.thread_id)
                 .join(Run, Run.thread_ref_id == Thread.id)
                 .join(User, User.id == Run.user_id)
-                .filter(Run.id == run_id, User.username == username)
+                .filter(Run.id == run_id, User.id == actor_id)
                 .first()
             )
             if not row:
@@ -148,7 +148,7 @@ class RunEventJournal:
         run_id: str,
         after: int = 0,
         limit: int = 500,
-        username: str | None = None,
+        actor_id: int | None = None,
     ) -> list[RunEventV1]:
         db = self._session_factory()
         try:
@@ -158,17 +158,17 @@ class RunEventJournal:
                 .join(Thread, Thread.id == Run.thread_ref_id)
                 .filter(RunEvent.run_id == run_id, RunEvent.sequence > max(after, 0))
             )
-            if username is not None:
+            if actor_id is not None:
                 query = query.join(User, User.id == Run.user_id).filter(
-                    User.username == username
+                    User.id == actor_id
                 )
             rows = (
                 query.order_by(RunEvent.sequence.asc())
                 .limit(max(1, min(limit, 1000)))
                 .all()
             )
-            if username is not None and not rows:
-                self.assert_access(username=username, run_id=run_id)
+            if actor_id is not None and not rows:
+                self.assert_access(actor_id=actor_id, run_id=run_id)
             return [self._to_event(row, thread_id) for row, thread_id in rows]
         finally:
             db.close()

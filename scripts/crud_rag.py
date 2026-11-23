@@ -116,6 +116,7 @@ def build_parser(benchmark: str = "crud") -> argparse.ArgumentParser:
         default="dev" if benchmark == "multihop" else "all",
     )
     compare = commands.add_parser("compare", help="export persisted comparison results")
+    compare.add_argument("--username", required=True)
     compare.add_argument("--jobs", type=Path, required=True)
     compare.add_argument("--output", type=Path, required=True)
     return parser
@@ -160,7 +161,7 @@ def live_preflight() -> dict:
             checks["schema_current"] = current == expected
             if checks["schema_current"]:
                 model_control_service.runtime_snapshot(
-                    required_roles=frozenset(ModelRole)
+                    required_roles=frozenset(ModelRole), for_evaluation=True
                 )
                 checks["model_snapshot_ready"] = True
         except Exception:
@@ -185,7 +186,12 @@ def _live_command(args: argparse.Namespace) -> dict:
     from backend.evaluation.service import rag_evaluation_service
     from backend.infra.database import init_db
 
+    from backend.auth.principal import current_role
+
     init_db()
+    owner_id = rag_evaluation_service.repository.account_id(args.username)
+    if current_role(owner_id) != "admin":
+        raise ValueError("Online evaluation requires an enabled administrator account")
     if args.command == "compare":
         receipt = json.loads(args.jobs.read_text(encoding="utf-8"))
         jobs = tuple(
@@ -203,25 +209,12 @@ def _live_command(args: argparse.Namespace) -> dict:
         }
     if args.command == "ingest":
         from dataclasses import replace
-        from backend.db.models import User
         from backend.documents.publication import (
             DocumentPublication,
             DocumentPublicationConfig,
         )
         from backend.evaluation.crud_live import ingest_prepared
-        from backend.infra.database import SessionLocal
 
-        with SessionLocal() as db:
-            user = (
-                db.query(User)
-                .filter(User.username == args.username, User.role == "admin")
-                .first()
-            )
-            if user is None:
-                raise ValueError(
-                    "ingestion requires an existing administrator username"
-                )
-            owner_id = user.id
         config = replace(
             DocumentPublicationConfig.from_runtime(),
             knowledge_base_name=args.knowledge_base_name,
@@ -245,6 +238,7 @@ def _live_command(args: argparse.Namespace) -> dict:
     catalog = DocumentCatalog()
     snapshot = catalog.load_retrieval_snapshot(
         tenant_id=get_settings().app.default_tenant_id,
+        owner_id=owner_id,
         knowledge_base_id=ingestion["knowledge_base_id"],
     )
     current = {
@@ -269,6 +263,7 @@ def _live_command(args: argparse.Namespace) -> dict:
         )
     readiness = DocumentRetrievalScope(catalog).resolve(
         tenant_id=get_settings().app.default_tenant_id,
+        owner_id=owner_id,
         knowledge_base_id=ingestion["knowledge_base_id"],
     )
     if readiness.current_document_count != manifest["document_count"]:

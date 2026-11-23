@@ -1134,8 +1134,15 @@ const filteredCases = computed(() => {
   });
 });
 
-const currentAssignment = (role: ModelRole): ModelProfile | null =>
-  modelStore.controlPlane?.assignments[role] || null;
+const currentAssignment = (
+  role: ModelRole
+): Pick<ModelProfile, 'enabled' | 'model_name' | 'display_name'> | null => {
+  const evaluator = modelStore.controlPlane?.evaluation_connection_model;
+  if (role === 'evaluator' && evaluator) {
+    return { enabled: true, model_name: evaluator, display_name: '专用评测裁判' };
+  }
+  return modelStore.controlPlane?.assignments[role] || null;
+};
 
 const isJobActive = (status: RagEvaluationJobStatus) => activeStatuses.has(status);
 

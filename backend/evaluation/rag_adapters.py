@@ -68,6 +68,7 @@ class LiveRagEvalAdapter:
         self,
         *,
         timeout_seconds: float = 60.0,
+        owner_id: int,
         user_id: str = "rag_eval",
         expected_index_id: str | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -75,6 +76,9 @@ class LiveRagEvalAdapter:
         if timeout_seconds <= 0 or not math.isfinite(timeout_seconds):
             raise ValueError("timeout_seconds must be positive and finite")
         self.timeout_seconds = float(timeout_seconds)
+        if owner_id < 1:
+            raise ValueError("invalid evaluation account ID")
+        self.owner_id = owner_id
         self.user_id = str(user_id).strip() or "rag_eval"
         self.expected_index_id = (
             str(expected_index_id).strip() if expected_index_id is not None else None
@@ -117,6 +121,7 @@ class LiveRagEvalAdapter:
                 started_at = self._clock()
                 ctx = RunRequestContext.for_sync(
                     user_id=self.user_id,
+                    owner_id=self.owner_id,
                     thread_id=f"rag_eval_{case.id}",
                     model_snapshot=model_registry.environment_snapshot(),
                     tenant_id=get_settings().app.default_tenant_id,
@@ -286,6 +291,10 @@ def rag_source_fingerprint(root: str | Path) -> str:
     relative_paths = (
         "backend/agent/deepseek.py",
         "backend/agent/models.py",
+        "backend/model_control/contracts.py",
+        "backend/model_control/service.py",
+        "backend/model_control/connections.py",
+        "backend/model_control/connection_http.py",
         "backend/core/settings.py",
         "backend/runs/request_context.py",
         "backend/documents/catalog.py",
@@ -364,7 +373,9 @@ def profile_fingerprint(profile: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def live_rag_profile_snapshot(*, profile_id: str, index_id: str) -> dict[str, Any]:
+def live_rag_profile_snapshot(
+    *, profile_id: str, index_id: str, owner_id: int
+) -> dict[str, Any]:
     """Capture non-secret effective settings that can change live RAG quality."""
 
     from backend.core.settings import get_settings
@@ -377,6 +388,7 @@ def live_rag_profile_snapshot(*, profile_id: str, index_id: str) -> dict[str, An
 
     try:
         snapshot = utils.resolve_retrieval_snapshot(
+            owner_id=owner_id,
             tenant_id=settings.app.default_tenant_id,
         )
     except Exception as exc:

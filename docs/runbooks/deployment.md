@@ -1,14 +1,15 @@
 # 生产部署 Runbook
 
+Windows 自托管部署使用 Spring 公共入口与独立 MySQL。服务器上的 systemd 启动、备份、账号迁移与恢复操作见 [Spring 主后端部署](spring-identity.md)。
+
 本文描述当前 canonical 部署流程。`docker-compose.prod.yml` 只管理基础依赖，不包含应用镜像或
 应用进程；API、索引 worker 与 RAG 评估 worker 由部署平台分别托管。
 
 ## 项目名称与运行标识
 
 项目名称统一为 StoreAgent，前端中文名称为“知识助手”。Python 包名称为 `StoreAgent`，
-npm 包名称为 `storeagent-frontend`；安装后使用 `storeagent-auth-cleanup`、
-`storeagent-indexing-worker` 和 `storeagent-registry`。已有 scheduler 若使用旧的命令名称，
-应随应用安装更新命令；`python -m backend.auth.cleanup` 等模块入口保持不变。
+npm 包名称为 `storeagent-frontend`。安装后使用
+`storeagent-indexing-worker` 和 `storeagent-registry`。账号会话清理由 Spring 定时执行。
 
 这次更名只更新项目命名，不迁移现有运行标识。以下内容继续使用既有值：
 
@@ -26,10 +27,11 @@ npm 包名称为 `storeagent-frontend`；安装后使用 `storeagent-auth-cleanu
 
 | 进程 | 命令 | 必要共享资源 |
 | --- | --- | --- |
-| API | `uvicorn backend.app:app` | PostgreSQL、Redis、Milvus、`frontend/dist`、`UPLOAD_DIR` |
+| 公共 API | Spring Boot | MySQL、Redis、`frontend/dist` |
+| Agent 引擎 | `uvicorn backend.app:app` | PostgreSQL、Redis、Milvus、`UPLOAD_DIR` |
 | 索引 worker | `python -m backend.workers.indexing` | PostgreSQL、Milvus、与 API 相同的 `UPLOAD_DIR` |
 | RAG 评估 worker | `python -m backend.workers.evaluation` | PostgreSQL、Milvus、模型与 RAG 配置 |
-| Auth ledger cleanup | `python -m backend.auth.cleanup` | PostgreSQL；由 scheduler 周期执行 |
+| 会话账本清理 | Spring 定时任务 | MySQL 的 refresh_sessions |
 
 三个常驻进程必须使用同一 release、同一 `.env` 或 Secret 集合。不要把 `scripts/start.sh` 当作
 多主机生产 supervisor；它适合本地和单机验收。
@@ -88,7 +90,7 @@ npm run build
 cd ..
 ```
 
-API 只会在 `frontend/dist` 存在时挂载正式前端，因此构建失败时不要继续发布。
+Spring 从 `FRONTEND_DIST` 指定的位置提供构建产物，部署前应验证 `index.html` 和其引用的资源。
 
 ### 3. 迁移与启动前校验
 
@@ -108,10 +110,11 @@ uv run --frozen python -m backend.tools.registry_cli validate
 ```bash
 uv run --frozen python -m backend.workers.indexing
 uv run --frozen python -m backend.workers.evaluation
-uv run --frozen uvicorn backend.app:app --host 127.0.0.1 --port 8000
+uv run --frozen uvicorn backend.app:app --host 127.0.0.1 --port 18083
+java -jar identity/target/identity-1.0.0.jar
 ```
 
-三个进程都应配置自动重启、SIGTERM 优雅退出和足够的 termination grace。反向代理负责 TLS，
+四个进程都应配置自动重启、SIGTERM 优雅退出和足够的 termination grace。反向代理负责 TLS，
 并只允许受控代理写 forwarded headers。容器或 Pod 内需要接受外部 Service 流量时，将 API host
 改为 `0.0.0.0`；单机反向代理部署保持 `127.0.0.1`。
 
@@ -142,13 +145,7 @@ fingerprint 的索引 worker。随后至少验证：管理员登录、创建 Thr
 
 ## 周期清理
 
-Refresh ledger 不在 API 热路径自动清理。至少每天由 scheduler 执行一次，并对非零退出告警：
-
-```bash
-uv run --frozen python -m backend.auth.cleanup
-```
-
-命令只删除自然过期且已超过 `AUTH_REFRESH_LEDGER_RETENTION_DAYS` 的记录。
+Spring 的 `Sessions.cleanup` 每日分批清理 MySQL 会话账本，仅删除自然过期且已超过 `AUTH_REFRESH_LEDGER_RETENTION_DAYS` 的记录。
 
 ## 旧密码哈希迁移检查
 
@@ -160,9 +157,9 @@ bcrypt-sha256 哈希，并在成功签发凭据的同一事务中改写为 PBKDF
 
 ```sql
 SELECT
-  count(*) FILTER (WHERE password_hash LIKE 'pbkdf2_sha256$%') AS current_count,
-  count(*) FILTER (WHERE password_hash NOT LIKE 'pbkdf2_sha256$%') AS legacy_count
-FROM users;
+  SUM(password_hash LIKE 'pbkdf2_sha256$%') AS current_count,
+  SUM(password_hash NOT LIKE 'pbkdf2_sha256$%') AS legacy_count
+FROM accounts;
 ```
 
 在所有环境 `legacy_count=0` 或遗留账号已完成受控密码重置之前，不要删除该迁移读取器。

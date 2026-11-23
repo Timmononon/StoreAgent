@@ -37,6 +37,7 @@ class RetrievalSnapshot:
     targets: tuple[RetrievalTarget, ...]
     current_document_count: int
     catalog_document_count: int
+    owner_id: int | None = None
 
 
 def _collection_name(value: str) -> str:
@@ -71,6 +72,7 @@ class DocumentRetrievalScope:
         *,
         tenant_id: str,
         knowledge_base_id: str | None = None,
+        owner_id: int | None = None,
         leaf_chunk_level: int = 3,
     ) -> RetrievalSnapshot:
         tenant = str(tenant_id or "").strip()
@@ -82,6 +84,7 @@ class DocumentRetrievalScope:
         catalog_snapshot = self._catalog.load_retrieval_snapshot(
             tenant_id=tenant,
             knowledge_base_id=knowledge_base_id,
+            owner_id=owner_id,
         )
         documents = list(catalog_snapshot.documents)
         index_id = catalog_snapshot.index_id
@@ -123,6 +126,7 @@ class DocumentRetrievalScope:
             targets=tuple(targets),
             current_document_count=current_document_count,
             catalog_document_count=len(documents),
+            owner_id=owner_id,
         )
 
 

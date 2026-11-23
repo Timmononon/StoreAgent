@@ -10,7 +10,7 @@
 - FastAPI 入口：`backend/app.py`；路由聚合：`backend/api/router.py`。
 - PostgreSQL 保存领域事实；Redis 提供通知、跨实例取消和限流；Milvus 保存向量/稀疏索引。
 - LangChain/LangGraph 驱动 Agent 与 checkpointed RAG；同步图通过专用 Provider Runtime bridge 调用 async Provider。
-- 常驻进程：API、`backend.workers.indexing`、`backend.workers.evaluation`；`backend.auth.cleanup` 由 scheduler 周期运行。
+- 常驻进程：Spring 公共入口、内部 FastAPI、`backend.workers.indexing`、`backend.workers.evaluation`；refresh 账本由 Spring 的定时任务清理。
 
 `backend/app.py` 的 lifespan 拥有资源启动与逆序关闭。不要在模块 import 时启动线程、创建 AsyncClient、加载 Embedding 模型或连接外部基础设施。
 
@@ -155,7 +155,7 @@ uv run --no-sync pytest -q \
 - 导入统一使用 `from backend...` 绝对路径。
 - 新的关键 Interface、公开函数和数据模型使用完整类型；不要以全局 `# type: ignore` 或宽泛 `Any` 绕过边界。
 - 异步函数中不使用同步 HTTP、`subprocess`、内建 `open` 或 `time.sleep`；Ruff 的 ASYNC 规则只是最低门禁，仍需审查同步 SQLAlchemy、第三方 SDK 和 CPU 工作。
-- 同步 PBKDF2/SQLAlchemy route 保持同步，由 FastAPI 在线程池执行整个 handler；不要包装半条调用链造成 event-loop 阻塞。
+- 账号及会话事务由 Spring 执行，授权入口见 `identity/`。Python 业务按委托身份绑定 Account ID。
 - 依赖注入优先于隐藏全局；进程级 singleton 只用于有明确 lifespan 的 Runtime/Service。
 
 ## 按变更类型验证

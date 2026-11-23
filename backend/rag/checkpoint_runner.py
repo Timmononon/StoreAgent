@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.auth.principal import current_role
+
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -88,6 +90,10 @@ def _assert_checkpoint_tenant(
             "HITL 恢复缺少 tenant 上下文",
             status_code=409,
         ) from exc
+    if state.get("owner_id") != context.owner_id:
+        raise AppError(
+            ErrorCode.RUN_STATE_CONFLICT, "HITL checkpoint 账号不匹配", status_code=409
+        )
     if checkpoint_tenant != context_tenant:
         raise AppError(
             ErrorCode.RUN_STATE_CONFLICT,
@@ -139,7 +145,7 @@ ResumeAccessValidator = Callable[[ResumeAccessState], None]
 
 @dataclass(frozen=True)
 class PendingResume:
-    username: str
+    actor_id: int
     run_id: str
     hitl_token: str
     answer: str
@@ -294,7 +300,7 @@ class HitlCheckpointRepository:
     def consume_resume(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         hitl_token: str,
         answer: str,
@@ -320,7 +326,7 @@ class HitlCheckpointRepository:
                     .filter(
                         Run.id == run_id,
                         RunCheckpoint.hitl_token == hitl_token,
-                        User.username == username,
+                        User.id == actor_id,
                     )
                     .with_for_update()
                     .first()
@@ -344,7 +350,7 @@ class HitlCheckpointRepository:
                     ResumeAccessState(
                         user_db_id=user.id,
                         username=user.username,
-                        role=user.role,
+                        role=current_role(user.id),
                         skill_name=run.skill_name,
                         skill_version=run.skill_version,
                         skill_content_hash=run.skill_content_hash,
@@ -574,7 +580,7 @@ class HitlCheckpointRepository:
                 seen.add(run.id)
                 pending.append(
                     PendingResume(
-                        username=user.username,
+                        actor_id=user.id,
                         run_id=run.id,
                         hitl_token=checkpoint.hitl_token or "",
                         answer=answer,
@@ -660,6 +666,7 @@ class CheckpointedRagRunner:
                 _initial_state(
                     question,
                     tenant_id=context.require_tenant_id(),
+                    owner_id=context.owner_id,
                     runtime_context_id=runtime_context_id,
                     model_snapshot=context.model_catalog_snapshot(),
                 )
@@ -674,7 +681,7 @@ class CheckpointedRagRunner:
     def resume(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         hitl_token: str,
         answer: str,
@@ -684,7 +691,7 @@ class CheckpointedRagRunner:
         preflight: ResumeAccessValidator,
     ) -> RagRunOutcome:
         consumed = self.checkpoints.consume_resume(
-            username=username,
+            actor_id=actor_id,
             run_id=run_id,
             hitl_token=hitl_token,
             answer=answer,

@@ -6,6 +6,7 @@ import hashlib
 import json
 from threading import RLock
 from urllib.parse import urlsplit
+from typing import Any
 
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -13,6 +14,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from backend.agent.deepseek import DeepSeekChatOpenAI
 from backend.core.errors import AppError, ErrorCode
 from backend.core.settings import AppSettings, get_settings
+from backend.model_control.connection_http import connection_clients
+from backend.model_control.connections import ModelConnections
 from backend.model_control import (
     MODEL_ROLE_REQUIREMENTS,
     ModelCatalogSnapshot,
@@ -35,6 +38,7 @@ class ModelSpec:
     temperature: float = 0.0
     supports_stream: bool = True
     supports_structured_output: bool = True
+    credential_scope: str | None = None
 
     @property
     def cache_key(self) -> tuple[object, ...]:
@@ -65,6 +69,7 @@ def _initialize_chat_model(
     stream_usage: bool,
     max_retries: int,
     timeout: float,
+    **client_options: Any,
 ) -> BaseChatModel:
     # The endpoint comes from the frozen Model Snapshot, never the current
     # environment. Model names alone do not establish a provider's dialect.
@@ -77,6 +82,7 @@ def _initialize_chat_model(
             stream_usage=stream_usage,
             max_retries=max_retries,
             timeout=timeout,
+            **client_options,
         )
     return init_chat_model(
         model=model,
@@ -87,6 +93,7 @@ def _initialize_chat_model(
         stream_usage=stream_usage,
         max_retries=max_retries,
         timeout=timeout,
+        **client_options,
     )
 
 
@@ -98,9 +105,11 @@ class ModelRegistry:
         settings: AppSettings | None = None,
         *,
         initializer: ModelInitializer = _initialize_chat_model,
+        connections: ModelConnections | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.initializer = initializer
+        self.connections = connections or ModelConnections()
         self._environment_snapshot = self._build_environment_snapshot()
         self._models: dict[tuple[object, ...], BaseChatModel] = {}
         self._lock = RLock()
@@ -191,6 +200,7 @@ class ModelRegistry:
             profile_version=runtime.profile_version,
             display_name=runtime.display_name,
             name=runtime.model_name,
+            credential_scope=runtime.credential_scope,
             provider=runtime.provider,
             base_url=runtime.base_url,
             timeout_seconds=runtime.timeout_seconds,
@@ -214,6 +224,29 @@ class ModelRegistry:
         snapshot: ModelCatalogSnapshot | None = None,
     ) -> BaseChatModel:
         spec = self.describe(role, snapshot=snapshot)
+        if spec.credential_scope is not None:
+            endpoint, credential = self.connections.resolve(
+                spec.profile_id,
+                spec.profile_version,
+                spec.credential_scope,
+                spec.role,
+                self.settings.models.credential_key,
+            )
+            client, async_client = connection_clients(
+                endpoint, spec.timeout_seconds, credential
+            )
+            return self.initializer(
+                model=spec.name,
+                model_provider=spec.provider,
+                api_key=credential.get_secret_value(),
+                base_url=endpoint,
+                temperature=spec.temperature,
+                stream_usage=True,
+                max_retries=0,
+                timeout=spec.timeout_seconds,
+                http_client=client,
+                http_async_client=async_client,
+            )
         api_key = self.settings.models.api_key.get_secret_value().strip()
         if not api_key:
             raise AppError(

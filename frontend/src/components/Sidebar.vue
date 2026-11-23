@@ -51,16 +51,36 @@
         <i class="fa-solid fa-wand-magic-sparkles"></i>
         <span>能力中心</span>
       </button>
+      <button
+        v-if="authStore.isAuthenticated"
+        type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'settings' }]"
+        aria-label="我的知识库"
+        @click="onSettings"
+      >
+        <i class="fa-regular fa-bookmark"></i>
+        <span>我的知识库</span>
+      </button>
+      <button
+        v-if="authStore.isAuthenticated"
+        type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'personal-model' }]"
+        @click="
+          chatStore.activeNav = 'personal-model';
+          threadStore.showHistorySidebar = false;
+        "
+      >
+        <i class="fa-solid fa-sliders" aria-hidden="true"></i><span>我的模型</span>
+      </button>
       <span v-if="authStore.isAdmin" class="nav-group-label nav-group-admin">管理与评估</span>
       <button
         v-if="authStore.isAdmin"
         type="button"
-        :class="['nav-btn', { active: chatStore.activeNav === 'settings' }]"
-        aria-label="知识库"
-        @click="onSettings"
+        :class="['nav-btn', { active: chatStore.activeNav === 'users' }]"
+        aria-label="用户管理"
+        @click="onUsers"
       >
-        <i class="fa-regular fa-bookmark"></i>
-        <span>知识库</span>
+        <i class="fa-solid fa-users" aria-hidden="true"></i><span>用户管理</span>
       </button>
       <button
         v-if="authStore.isAdmin"
@@ -242,11 +262,15 @@ const onHistory = async () => {
   }
 };
 
+const onUsers = () => {
+  if (!authStore.isAdmin) return;
+  capabilityStore.closeCenter();
+  chatStore.activeNav = 'users';
+  threadStore.showHistorySidebar = false;
+};
+
 const onSettings = () => {
-  if (!authStore.isAdmin) {
-    alert('仅管理员可访问文档管理');
-    return;
-  }
+  if (!authStore.isAuthenticated) return;
   chatStore.activeNav = 'settings';
   threadStore.showHistorySidebar = false;
 };

@@ -219,6 +219,8 @@ def test_cli_rejects_non_finite_live_timeout_with_exit_two(tmp_path):
         main(
             [
                 "run",
+                "--owner-id",
+                "7",
                 "--dataset",
                 str(DATASET),
                 "--observations",
@@ -248,11 +250,13 @@ def test_live_cli_pins_adapter_to_requested_index(monkeypatch, tmp_path):
             *,
             timeout_seconds,
             user_id,
+            owner_id,
             expected_index_id,
         ):
             captured.update(
                 timeout_seconds=timeout_seconds,
                 user_id=user_id,
+                owner_id=owner_id,
                 expected_index_id=expected_index_id,
             )
 
@@ -281,6 +285,8 @@ def test_live_cli_pins_adapter_to_requested_index(monkeypatch, tmp_path):
     exit_code = main(
         [
             "run",
+            "--owner-id",
+            "7",
             "--dataset",
             str(DATASET),
             "--observations",
@@ -304,5 +310,6 @@ def test_live_cli_pins_adapter_to_requested_index(monkeypatch, tmp_path):
     assert captured == {
         "timeout_seconds": 45.0,
         "user_id": "release-eval",
+        "owner_id": 7,
         "expected_index_id": "catalog-index-v2",
     }

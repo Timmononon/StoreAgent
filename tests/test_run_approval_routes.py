@@ -19,7 +19,7 @@ def _request(*approved_tools: str) -> RunCreateRequest:
 
 @pytest.mark.asyncio
 async def test_non_admin_cannot_self_approve_a_high_risk_tool() -> None:
-    user = SimpleNamespace(username="alice", role="user")
+    user = SimpleNamespace(id=1, username="alice", role="user")
     create_run = Mock()
 
     with patch.object(routes.service, "create_run", create_run):
@@ -36,7 +36,7 @@ async def test_non_admin_cannot_self_approve_a_high_risk_tool() -> None:
 
 @pytest.mark.asyncio
 async def test_admin_can_persist_an_explicit_sandbox_approval() -> None:
-    user = SimpleNamespace(username="admin", role="admin")
+    user = SimpleNamespace(id=1, username="admin", role="admin")
     reservation = SimpleNamespace(
         run=SimpleNamespace(id="run-1", supersedes_run_id=None)
     )
@@ -65,12 +65,12 @@ async def test_admin_can_persist_an_explicit_sandbox_approval() -> None:
         {"sandbox_execute"}
     )
     assert create_run.call_args.kwargs["tenant_id"] == "default"
-    spawn_once.assert_awaited_once_with(username="admin", run_id="run-1")
+    spawn_once.assert_awaited_once_with(actor_id=1, run_id="run-1")
 
 
 @pytest.mark.asyncio
 async def test_admin_cannot_mark_a_low_risk_tool_as_approved() -> None:
-    user = SimpleNamespace(username="admin", role="admin")
+    user = SimpleNamespace(id=1, username="admin", role="admin")
 
     with pytest.raises(AppError) as raised:
         await routes._reserve_run(

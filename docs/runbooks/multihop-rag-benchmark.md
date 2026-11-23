@@ -30,7 +30,7 @@ uv run --no-sync python scripts/multihop_rag.py ingest --username admin
 ```bash
 uv run --no-sync python scripts/multihop_rag.py preflight
 uv run --no-sync python scripts/multihop_rag.py enqueue --username admin --design optimization --split dev
-uv run --no-sync python scripts/multihop_rag.py compare --jobs .artifacts/multihop-rag/prepared-v2/jobs_dev.json --output .artifacts/multihop-rag/comparison
+uv run --no-sync python scripts/multihop_rag.py compare --username "$ADMIN_USERNAME" --jobs .artifacts/multihop-rag/prepared-v2/jobs_dev.json --output .artifacts/multihop-rag/comparison
 ```
 
 preflight 只检查就绪条件，模型调用数为 0。缺少 Reranker 时不得把回退结果当作 C0/C1；整批入队失败且不创建部分任务。真实评测会产生模型费用，入队后由独立 Evaluation Worker 执行。

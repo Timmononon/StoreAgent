@@ -23,6 +23,7 @@ export interface ModelRoleRequirement {
 }
 
 export interface ModelControlPlane {
+  evaluation_connection_model?: string | null;
   schema_version: 1;
   catalog_hash: string;
   api_key_configured: boolean;

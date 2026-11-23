@@ -74,6 +74,7 @@ class RagEvaluationRuntime:
         self,
         *,
         job_id: str,
+        owner_id: int,
         case: RagEvalCase,
         model_snapshot: ModelCatalogSnapshot,
         timeout_seconds: float,
@@ -85,6 +86,7 @@ class RagEvaluationRuntime:
         deadline = started_at + max(float(timeout_seconds), 0.1)
         context = RunRequestContext.for_sync(
             user_id="rag_evaluation_worker",
+            owner_id=owner_id,
             thread_id=f"{job_id}:{case.id}",
             model_snapshot=model_snapshot,
             tenant_id=experiment.tenant_id

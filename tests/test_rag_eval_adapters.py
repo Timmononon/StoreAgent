@@ -346,10 +346,10 @@ def test_prediction_adapter_rejects_another_dataset(tmp_path):
 
 def test_live_adapter_rejects_non_finite_timeout_without_importing_production_rag():
     with pytest.raises(ValueError, match="finite"):
-        LiveRagEvalAdapter(timeout_seconds=float("inf"))
+        LiveRagEvalAdapter(owner_id=1, timeout_seconds=float("inf"))
 
     with pytest.raises(ValueError, match="expected_index_id"):
-        LiveRagEvalAdapter(expected_index_id=" ")
+        LiveRagEvalAdapter(owner_id=1, expected_index_id=" ")
 
 
 def _install_live_modules(monkeypatch, *, runtime, run_graph):
@@ -407,7 +407,9 @@ def test_live_adapter_wraps_start_failure(monkeypatch):
     )
 
     with pytest.raises(RagEvalExecutionError, match="could not start"):
-        LiveRagEvalAdapter().execute(RagEvalDataset(name="dataset", cases=(_case(),)))
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(RagEvalDataset(name="dataset", cases=(_case(),)))
 
 
 def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypatch):
@@ -440,7 +442,9 @@ def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypa
     dataset = RagEvalDataset(name="dataset", cases=(_case(),))
 
     with pytest.raises(RagEvalExecutionError, match="could not close"):
-        LiveRagEvalAdapter().execute(dataset)
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(dataset)
 
     _install_live_modules(
         monkeypatch,
@@ -450,7 +454,9 @@ def test_live_adapter_wraps_close_failure_without_masking_primary_error(monkeypa
         ),
     )
     with pytest.raises(RagEvalExecutionError, match="case case_1") as raised:
-        LiveRagEvalAdapter().execute(dataset)
+        LiveRagEvalAdapter(
+            owner_id=1,
+        ).execute(dataset)
     assert any("also failed while closing" in note for note in raised.value.__notes__)
 
 
@@ -494,7 +500,9 @@ def test_live_adapter_rejects_catalog_index_changes_between_cases(monkeypatch):
     dataset = RagEvalDataset(name="dataset", cases=(first, second))
 
     with pytest.raises(RagEvalExecutionError, match="index changed"):
-        LiveRagEvalAdapter(expected_index_id="catalog-index-v1").execute(dataset)
+        LiveRagEvalAdapter(owner_id=1, expected_index_id="catalog-index-v1").execute(
+            dataset
+        )
 
 
 def test_rag_source_fingerprint_is_stable_and_content_addressed():
@@ -508,7 +516,13 @@ def test_rag_source_fingerprint_is_stable_and_content_addressed():
 
 @pytest.mark.parametrize(
     "relative",
-    ["agent/models.py", "agent/deepseek.py", "evaluation/runtime.py", "rag/ranking.py"],
+    [
+        "agent/models.py",
+        "agent/deepseek.py",
+        "model_control/connections.py",
+        "evaluation/runtime.py",
+        "rag/ranking.py",
+    ],
 )
 def test_rag_source_fingerprint_tracks_model_and_judge_changes(tmp_path, relative):
     shutil.copytree(
@@ -596,6 +610,7 @@ def test_live_profile_uses_catalog_snapshot_as_effective_index(monkeypatch):
     )
 
     profile = live_rag_profile_snapshot(
+        owner_id=1,
         profile_id="release",
         index_id="catalog-index-v2",
     )
@@ -609,7 +624,9 @@ def test_live_profile_uses_catalog_snapshot_as_effective_index(monkeypatch):
     assert profile["retrieval"]["target_count"] == 2
 
     with pytest.raises(RagEvalExecutionError, match="effective RAG index"):
-        live_rag_profile_snapshot(profile_id="release", index_id="stale-index")
+        live_rag_profile_snapshot(
+            owner_id=1, profile_id="release", index_id="stale-index"
+        )
 
 
 def test_corpus_and_profile_fingerprints_change_with_identity(tmp_path):

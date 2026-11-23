@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.auth.principal import current_role
+
 import hashlib
 import json
 import re
@@ -321,13 +323,13 @@ class RunRepository:
 
     def _load_reservation(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
         idempotency_key: str,
     ) -> RunReservation | None:
         db = self._session_factory()
         try:
-            user = db.query(User).filter(User.username == username).first()
+            user = db.query(User).filter(User.id == actor_id).first()
             if not user:
                 return None
             thread = self._thread_query(db, user.id, thread_id).first()
@@ -347,7 +349,7 @@ class RunRepository:
     def reserve(
         self,
         *,
-        username: str,
+        actor_id: int,
         thread_id: str,
         message: str,
         idempotency_key: str,
@@ -391,7 +393,7 @@ class RunRepository:
         db = self._session_factory()
         try:
             with db.begin():
-                user = db.query(User).filter(User.username == username).first()
+                user = db.query(User).filter(User.id == actor_id).first()
                 if not user:
                     raise AppError(
                         ErrorCode.AUTHENTICATION_REQUIRED,
@@ -529,7 +531,7 @@ class RunRepository:
                 )
         except IntegrityError as exc:
             db.rollback()
-            existing = self._load_reservation(username, thread_id, key)
+            existing = self._load_reservation(actor_id, thread_id, key)
             if existing and existing.run.request_hash == calculated_hash:
                 return existing
             raise AppError(
@@ -541,14 +543,14 @@ class RunRepository:
         finally:
             db.close()
 
-    def get(self, *, username: str, run_id: str) -> RunRecord:
+    def get(self, *, actor_id: int, run_id: str) -> RunRecord:
         db = self._session_factory()
         try:
             row = (
                 db.query(Run, Thread)
                 .join(Thread, Thread.id == Run.thread_ref_id)
                 .join(User, User.id == Run.user_id)
-                .filter(Run.id == run_id, User.username == username)
+                .filter(Run.id == run_id, User.id == actor_id)
                 .first()
             )
             if not row:
@@ -594,7 +596,7 @@ class RunRepository:
         finally:
             db.close()
 
-    def find_pending(self, *, username: str, thread_id: str) -> RunRecord | None:
+    def find_pending(self, *, actor_id: int, thread_id: str) -> RunRecord | None:
         db = self._session_factory()
         try:
             row = (
@@ -602,7 +604,7 @@ class RunRepository:
                 .join(Thread, Thread.id == Run.thread_ref_id)
                 .join(User, User.id == Run.user_id)
                 .filter(
-                    User.username == username,
+                    User.id == actor_id,
                     Thread.thread_id == thread_id,
                     Run.status == RunStatus.PENDING.value,
                 )
@@ -616,7 +618,7 @@ class RunRepository:
         finally:
             db.close()
 
-    def list_pending(self, *, limit: int = 500) -> list[tuple[str, RunRecord]]:
+    def list_pending(self, *, limit: int = 500) -> list[tuple[int, RunRecord]]:
         db = self._session_factory()
         try:
             rows = (
@@ -629,7 +631,7 @@ class RunRepository:
                 .all()
             )
             return [
-                (user.username, self._record(run, thread.thread_id))
+                (user.id, self._record(run, thread.thread_id))
                 for run, thread, user in rows
             ]
         finally:
@@ -638,7 +640,7 @@ class RunRepository:
     def load_execution_snapshot(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         worker_id: str,
         fencing_token: int,
@@ -649,7 +651,7 @@ class RunRepository:
                 db.query(Run, Thread, User)
                 .join(Thread, Thread.id == Run.thread_ref_id)
                 .join(User, User.id == Run.user_id)
-                .filter(Run.id == run_id, User.username == username)
+                .filter(Run.id == run_id, User.id == actor_id)
                 .first()
             )
             if not row:
@@ -718,7 +720,7 @@ class RunRepository:
                 run=self._record(run, thread.thread_id),
                 user_db_id=user.id,
                 username=user.username,
-                role=user.role,
+                role=current_role(user.id),
                 tenant_id=run.tenant_id,
                 channel=run.channel,
                 approved_tools=frozenset(run.approved_tools_json or ()),
@@ -1114,7 +1116,7 @@ class RunRepository:
         finally:
             db.close()
 
-    def mark_cancelling(self, *, username: str, run_id: str) -> RunRecord:
+    def mark_cancelling(self, *, actor_id: int, run_id: str) -> RunRecord:
         db = self._session_factory()
         try:
             with db.begin():
@@ -1122,7 +1124,7 @@ class RunRepository:
                     db.query(Run, Thread)
                     .join(Thread, Thread.id == Run.thread_ref_id)
                     .join(User, User.id == Run.user_id)
-                    .filter(Run.id == run_id, User.username == username)
+                    .filter(Run.id == run_id, User.id == actor_id)
                     .with_for_update()
                     .first()
                 )

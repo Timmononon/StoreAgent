@@ -67,7 +67,7 @@ def test_explicit_strategies_are_isolated_across_overlapping_requests():
 
     def run(strategy):
         context = RunRequestContext.for_sync(
-            user_id=strategy, thread_id=strategy, tenant_id="test"
+            owner_id=7, user_id=strategy, thread_id=strategy, tenant_id="test"
         )
         try:
             context.configure_rag_retrieval_profile(
@@ -93,7 +93,7 @@ def test_explicit_strategies_are_isolated_across_overlapping_requests():
 
 
 def test_context_refuses_strategy_rebinding_with_identical_retrieval_parameters():
-    context = RunRequestContext.for_sync(user_id="a", thread_id="a")
+    context = RunRequestContext.for_sync(owner_id=7, user_id="a", thread_id="a")
     profile = RagRetrievalProfile()
     try:
         context.configure_rag_retrieval_profile(

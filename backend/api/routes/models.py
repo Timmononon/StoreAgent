@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from typing import Annotated, Literal
+
 from fastapi import APIRouter, Depends, status
 from starlette.concurrency import run_in_threadpool
 
 from backend.core.errors import AppError, ErrorCode
-from backend.db.models import User
+from backend.auth.principal import Principal
 from backend.infra.auth import get_current_user
 from backend.model_control import ModelControlService, ModelRole, model_control_service
 from backend.schemas.models import (
+    ModelConnectionRequest,
+    ModelConnectionResponse,
     ModelAssignmentRequest,
     ModelControlPlaneResponse,
     ModelDeleteResponse,
@@ -23,7 +27,7 @@ def get_model_control_service() -> ModelControlService:
     return model_control_service
 
 
-def _require_admin(user: User) -> None:
+def _require_admin(user: Principal) -> None:
     if user.role != "admin":
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
@@ -36,12 +40,56 @@ def _require_admin(user: User) -> None:
 
 @router.get("", response_model=ModelControlPlaneResponse)
 async def get_models(
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: ModelControlService = Depends(get_model_control_service),
 ) -> ModelControlPlaneResponse:
     _require_admin(current_user)
     snapshot = await run_in_threadpool(service.control_plane)
     return ModelControlPlaneResponse.model_validate(snapshot)
+
+
+def _connection_owner(
+    scope: Literal["me", "evaluation"],
+    current_user: Principal = Depends(get_current_user),
+) -> int | None:
+    if scope == "evaluation":
+        _require_admin(current_user)
+        return None
+    return current_user.id
+
+
+ConnectionOwner = Annotated[int | None, Depends(_connection_owner)]
+
+
+@router.get("/{scope}/connection", response_model=ModelConnectionResponse)
+def get_connection(
+    owner: ConnectionOwner,
+    service: ModelControlService = Depends(get_model_control_service),
+):
+    return service.repository.connections.describe(owner)
+
+
+@router.put("/{scope}/connection", response_model=ModelConnectionResponse)
+def save_connection(
+    request: ModelConnectionRequest,
+    owner: ConnectionOwner,
+    service: ModelControlService = Depends(get_model_control_service),
+):
+    return service.repository.connections.save(
+        owner,
+        request.model_name,
+        request.base_url,
+        request.api_key,
+        service.settings.models.credential_key,
+    )
+
+
+@router.delete("/{scope}/connection", response_model=ModelConnectionResponse)
+def remove_connection(
+    owner: ConnectionOwner,
+    service: ModelControlService = Depends(get_model_control_service),
+):
+    return service.repository.connections.clear(owner)
 
 
 @router.post(
@@ -51,7 +99,7 @@ async def get_models(
 )
 async def create_model(
     request: ModelProfileCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: ModelControlService = Depends(get_model_control_service),
 ) -> ModelControlPlaneResponse:
     _require_admin(current_user)
@@ -69,7 +117,7 @@ async def create_model(
 async def update_model(
     profile_id: str,
     request: ModelProfileUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: ModelControlService = Depends(get_model_control_service),
 ) -> ModelControlPlaneResponse:
     _require_admin(current_user)
@@ -87,7 +135,7 @@ async def update_model(
 @router.delete("/{profile_id}", response_model=ModelDeleteResponse)
 async def delete_model(
     profile_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: ModelControlService = Depends(get_model_control_service),
 ) -> ModelDeleteResponse:
     _require_admin(current_user)
@@ -106,7 +154,7 @@ async def delete_model(
 async def assign_model(
     role: ModelRole,
     request: ModelAssignmentRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: ModelControlService = Depends(get_model_control_service),
 ) -> ModelControlPlaneResponse:
     _require_admin(current_user)

@@ -149,6 +149,7 @@ def resolve_retrieval_snapshot(
     *,
     tenant_id: str,
     knowledge_base_id: str | None = None,
+    owner_id: int | None = None,
     deadline: float | None = None,
     cancellation: Callable[[], bool] | None = None,
 ) -> RetrievalSnapshot:
@@ -162,11 +163,13 @@ def resolve_retrieval_snapshot(
             tenant_id=tenant_id,
             knowledge_base_id=knowledge_base_id,
             leaf_chunk_level=LEAF_RETRIEVE_LEVEL,
+            owner_id=owner_id,
         )
         if (
             not isinstance(getattr(snapshot, "tenant_id", None), str)
             or not snapshot.tenant_id.strip()
             or snapshot.tenant_id.strip() != tenant_id
+            or (owner_id is not None and snapshot.owner_id != owner_id)
             or not isinstance(getattr(snapshot, "index_id", None), str)
             or not snapshot.index_id.strip()
             or not isinstance(getattr(snapshot, "targets", None), (list, tuple))
@@ -842,6 +845,7 @@ def retrieve_documents(
     *,
     tenant_id: str,
     knowledge_base_id: str | None = None,
+    owner_id: int | None = None,
     retrieval_snapshot: RetrievalSnapshot | None = None,
     deadline: float | None = None,
     cancellation: Callable[[], bool] | None = None,
@@ -853,9 +857,12 @@ def retrieve_documents(
         snapshot = resolve_retrieval_snapshot(
             tenant_id=tenant_id,
             knowledge_base_id=knowledge_base_id,
+            owner_id=owner_id,
             deadline=deadline,
             cancellation=cancellation,
         )
+    elif owner_id is not None and snapshot.owner_id != owner_id:
+        raise ValueError("retrieval snapshot owner does not match request owner")
     elif snapshot.tenant_id != tenant_id:
         raise ValueError("retrieval snapshot tenant does not match request tenant")
     candidate_k, candidate_config = resolve_candidate_k(top_k)

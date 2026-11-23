@@ -23,6 +23,7 @@ def _app(*, authenticated: bool = True) -> FastAPI:
     app.include_router(thread_routes.router)
     if authenticated:
         app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=1,
             username="alice",
             role="user",
         )
@@ -92,7 +93,7 @@ def test_canonical_create_generates_identity_in_application_module() -> None:
         "active_run_id": None,
         "active_run_status": None,
     }
-    create_thread.assert_called_once_with(username="alice", title="新 Thread")
+    create_thread.assert_called_once_with(actor_id=1, title="新 Thread")
 
 
 def test_canonical_create_rejects_client_supplied_thread_id() -> None:
@@ -141,7 +142,7 @@ def test_canonical_thread_list_publishes_run_projection_without_adapter_sorting(
     assert response.json()["threads"][0]["active_run_id"] == "run_active"
     assert response.json()["threads"][0]["active_run_status"] == "running"
     assert "status" not in response.json()["threads"][0]
-    list_threads.assert_called_once_with(username="alice")
+    list_threads.assert_called_once_with(actor_id=1)
 
 
 def test_canonical_messages_use_recent_page_contract_and_canonical_roles() -> None:
@@ -196,7 +197,7 @@ def test_canonical_messages_use_recent_page_contract_and_canonical_roles() -> No
         "previous_cursor": 4,
     }
     recent_messages.assert_called_once_with(
-        username="alice",
+        actor_id=1,
         thread_id="thread-1",
         before=6,
         limit=2,
@@ -243,7 +244,7 @@ def test_canonical_thread_delete_preserves_active_run_guard() -> None:
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "RUN_ACTIVE"
-    delete_thread.assert_called_once_with(username="alice", thread_id="thread-1")
+    delete_thread.assert_called_once_with(actor_id=1, thread_id="thread-1")
 
 
 @pytest.mark.parametrize(

@@ -62,8 +62,8 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
         with self.Session.begin() as db:
             db.add_all(
                 [
-                    User(username="alice", password_hash="hash", role="user"),
-                    User(username="bob", password_hash="hash", role="user"),
+                    User(username="alice"),
+                    User(username="bob"),
                 ]
             )
         self.repository = RunRepository(self.Session)
@@ -79,7 +79,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
 
     def create_run(self):
         return self.service.create_run(
-            username="alice",
+            actor_id=1,
             thread_id="thread-1",
             message="hello",
             idempotency_key="request-1",
@@ -100,7 +100,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
         )
 
         events = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
         )
         self.assertEqual(
@@ -139,7 +139,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
         bus = PersistentEventBus(self.journal, transport=None)
         replay = []
         async for item in bus.subscribe(
-            username="alice",
+            actor_id=1,
             run_id=claimed.id,
             after=1,
             heartbeat_seconds=0.01,
@@ -155,7 +155,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
         reservation = self.create_run()
         bus = PersistentEventBus(self.journal, transport=None)
         stream = bus.subscribe(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
             after=1,
             heartbeat_seconds=0.01,
@@ -177,7 +177,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
     async def test_redis_transport_uses_sequence_as_stream_id(self):
         reservation = self.create_run()
         event = self.journal.read_after(
-            username="alice",
+            actor_id=1,
             run_id=reservation.run.id,
         )[0]
         transport = RedisEventTransport("redis://unused")
@@ -196,7 +196,7 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
         reservation = self.create_run()
         with self.assertRaises(AppError) as raised:
             self.journal.read_after(
-                username="bob",
+                actor_id=2,
                 run_id=reservation.run.id,
             )
         self.assertEqual(ErrorCode.RUN_NOT_FOUND, raised.exception.code)

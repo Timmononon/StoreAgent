@@ -43,14 +43,14 @@ class RunResumeCoordinator:
     def accept(
         self,
         *,
-        username: str,
+        actor_id: int,
         run_id: str,
         hitl_token: str,
         answer: str,
         idempotency_key: str,
     ) -> RunResumeAcceptance:
         consumed = self.checkpoints.consume_resume(
-            username=username,
+            actor_id=actor_id,
             run_id=run_id,
             hitl_token=hitl_token,
             answer=answer,
@@ -59,7 +59,7 @@ class RunResumeCoordinator:
             preflight=self.access_validator,
         )
         return RunResumeAcceptance(
-            run=self.run_service.get_run(username=username, run_id=run_id),
+            run=self.run_service.get_run(actor_id=actor_id, run_id=run_id),
             checkpoint_id=consumed.checkpoint_id,
             created=not consumed.already_consumed,
         )

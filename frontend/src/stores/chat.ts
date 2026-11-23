@@ -82,7 +82,14 @@ export const useChatStore = defineStore('chat', {
     messagePagesByThread: {} as Record<string, ThreadMessagePageState>,
     userInput: '',
     activeNav: 'newChat' as
-      'newChat' | 'history' | 'settings' | 'models' | 'evaluations' | 'capabilities-admin',
+      | 'newChat'
+      | 'history'
+      | 'settings'
+      | 'personal-model'
+      | 'models'
+      | 'evaluations'
+      | 'capabilities-admin'
+      | 'users',
     threadId: '',
     isCreatingThread: false,
     loadingThreadId: '',

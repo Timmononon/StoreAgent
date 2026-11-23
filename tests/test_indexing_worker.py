@@ -78,7 +78,7 @@ def catalog_env(tmp_path):
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     with session_factory.begin() as db:
-        db.add(User(id=1, username="alice", password_hash="hash", role="admin"))
+        db.add(User(id=1, username="alice"))
 
     catalog = DocumentCatalog(session_factory)
     knowledge_base = catalog.ensure_knowledge_base(

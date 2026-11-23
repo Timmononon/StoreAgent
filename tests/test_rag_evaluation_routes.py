@@ -49,7 +49,7 @@ def _app(role: str = "admin"):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with factory.begin() as db:
-        db.add(User(username="admin", password_hash="hash", role="admin"))
+        db.add(User(username="admin"))
     service = RagEvaluationService(
         RagEvaluationRepository(factory),
         model_control=static_model_control,
@@ -58,10 +58,9 @@ def _app(role: str = "admin"):
     app = FastAPI()
     install_exception_handlers(app)
     app.include_router(router)
-    app.dependency_overrides[get_current_user] = lambda: User(
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
         id=1,
         username="admin",
-        password_hash="hash",
         role=role,
     )
     app.dependency_overrides[get_rag_evaluation_service] = lambda: service

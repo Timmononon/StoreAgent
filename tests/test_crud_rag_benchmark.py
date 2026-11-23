@@ -241,7 +241,7 @@ def test_two_concurrent_contexts_keep_profiles_and_snapshots_isolated():
 
     def run(mode):
         context = RunRequestContext.for_sync(
-            user_id=mode, thread_id=mode, tenant_id=mode
+            owner_id=7, user_id=mode, thread_id=mode, tenant_id=mode
         )
         context.configure_rag_retrieval_profile(
             RagRetrievalProfile(mode=mode, rerank_enabled=False)

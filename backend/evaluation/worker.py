@@ -161,6 +161,7 @@ class RagEvaluationWorker:
             if case is None:
                 raise RuntimeError("RAG Evaluation Case is missing from its Dataset")
             execution = self.runtime.execute_case(
+                owner_id=claimed.owner_id,
                 job_id=claimed.job.id,
                 case=case,
                 model_snapshot=claimed.job.model_snapshot,
@@ -299,6 +300,7 @@ class RagEvaluationWorker:
         snapshot = DocumentRetrievalScope().resolve(
             tenant_id=experiment.tenant_id,
             knowledge_base_id=experiment.knowledge_base_id,
+            owner_id=claimed.owner_id,
         )
         if (
             snapshot.index_id != experiment.index_id

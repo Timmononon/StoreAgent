@@ -172,6 +172,7 @@ def _thread_benchmark_app() -> FastAPI:
     app = FastAPI()
     app.include_router(thread_routes.router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=1,
         username="benchmark",
         role="user",
     )

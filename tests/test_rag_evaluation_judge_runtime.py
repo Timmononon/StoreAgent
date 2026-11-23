@@ -109,6 +109,7 @@ def test_runtime_generates_answer_and_structured_judge_without_persisting_eviden
 
     with patch.object(runtime_module, "run_rag_graph", return_value=result):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,
@@ -144,6 +145,7 @@ def test_retrieval_provider_failure_short_circuits_answer_and_judge():
 
     with patch.object(runtime_module, "run_rag_graph", side_effect=error):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,
@@ -188,6 +190,7 @@ def test_partial_retrieval_provider_failure_with_docs_still_short_circuits():
 
     with patch.object(runtime_module, "run_rag_graph", return_value=result):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,
@@ -237,6 +240,7 @@ def test_generation_provider_failure_short_circuits_judge():
 
     with patch.object(runtime_module, "run_rag_graph", return_value=result):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,
@@ -287,6 +291,7 @@ def test_judge_provider_failure_preserves_generated_answer_and_records_stage():
 
     with patch.object(runtime_module, "run_rag_graph", return_value=result):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,
@@ -361,6 +366,7 @@ def test_hitl_answer_is_included_in_generation_and_judge_question():
         patch.object(runtime_module, "resume_rag_from_hitl", return_value=final),
     ):
         execution = runtime.execute_case(
+            owner_id=1,
             job_id="rag_eval_1",
             case=case,
             model_snapshot=TEST_MODEL_SNAPSHOT,

@@ -132,6 +132,7 @@ class RagEvaluationCaseRecord(EvaluationContract):
 
 
 class ClaimedRagEvaluationJob(EvaluationContract):
+    owner_id: int = Field(gt=0)
     job: RagEvaluationJobRecord
     dataset: RagEvaluationDatasetRecord
     cases: tuple[RagEvaluationCaseRecord, ...]

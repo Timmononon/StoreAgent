@@ -79,7 +79,7 @@ uv run --no-sync python scripts/crud_rag.py enqueue --username admin --split all
 ## 报告
 
 ```bash
-uv run --no-sync python scripts/crud_rag.py compare --jobs .artifacts/crud-rag/prepared/jobs_all.json --output .artifacts/crud-rag/comparison
+uv run --no-sync python scripts/crud_rag.py compare --username "$ADMIN_USERNAME" --jobs .artifacts/crud-rag/prepared/jobs_all.json --output .artifacts/crud-rag/comparison
 ```
 
 三组全部结束后导出 JSON 和 Markdown。不同题集、源码、模型、语料、索引或固定参数会拒绝比较；出现 Hybrid/Rerank 降级、Provider 故障时 `valid=false`，同时保留全部分数和失败计数，不能删除失败题来提高结果。该报告是受控对比，`release_gate=false`；它不替代现有发布 Gate，不能与普通 baseline 混用。

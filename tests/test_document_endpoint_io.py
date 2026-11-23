@@ -42,12 +42,15 @@ class DocumentEndpointIoTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("/documents/{filename}", status_by_path)
 
     async def test_list_documents_runs_sync_milvus_work_off_event_loop(self):
-        def slow_list():
+        def slow_list(owner_id):
+            self.assertEqual(7, owner_id)
             time.sleep(0.04)
             return []
 
         with patch.object(documents, "_list_documents_sync", side_effect=slow_list):
-            response, ticks = await _ticks_while(documents.list_documents(None))
+            response, ticks = await _ticks_while(
+                documents.list_documents(SimpleNamespace(id=7))
+            )
 
         self.assertEqual([], response.documents)
         self.assertGreater(ticks, 3)
@@ -90,15 +93,17 @@ class DocumentEndpointIoTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=AssertionError("document list must not query Milvus"),
             ) as query_milvus,
         ):
-            response = await documents.list_documents(None)
+            response = await documents.list_documents(SimpleNamespace(id=7))
 
         self.assertEqual("doc-1", response.documents[0].document_id)
         self.assertEqual(5, response.documents[0].chunk_count)
         list_catalog.assert_called_once()
+        self.assertEqual(7, list_catalog.call_args.kwargs["owner_id"])
         query_milvus.assert_not_called()
 
     async def test_delete_document_submission_runs_off_event_loop(self):
-        def slow_delete(filename):
+        def slow_delete(filename, *, owner_id, document_id):
+            self.assertEqual(7, owner_id)
             self.assertEqual("manual.pdf", filename)
             time.sleep(0.04)
             return SimpleNamespace(
@@ -184,7 +189,7 @@ class DocumentEndpointIoTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual("retire-1", response.job_id)
-        retire.assert_called_once_with("manual.pdf")
+        retire.assert_called_once_with("manual.pdf", owner_id=7, document_id=None)
 
 
 if __name__ == "__main__":

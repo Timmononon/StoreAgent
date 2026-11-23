@@ -72,7 +72,8 @@ class _RetirementCatalog:
         self.jobs_by_versions = jobs_by_versions or {}
         self.cleanup_queries: list[tuple[tuple[str, ...], str]] = []
 
-    def get_retirement_job(self, *, job_id: str, tenant_id: str):
+    def get_retirement_job(self, *, job_id: str, tenant_id: str, owner_id: int):
+        assert owner_id == 7
         operation = self.operations.get(job_id)
         if operation is None or operation.tenant_id != tenant_id:
             raise AppError(ErrorCode.NOT_FOUND, "文档删除任务不存在", status_code=404)
@@ -88,7 +89,8 @@ class _RetirementCatalog:
         self.cleanup_queries.append((version_ids, tenant_id))
         return list(self.jobs_by_versions.get(version_ids, ()))
 
-    def list_retirement_jobs(self, *, tenant_id: str, limit: int):
+    def list_retirement_jobs(self, *, tenant_id: str, limit: int, owner_id: int):
+        assert owner_id == 7
         return [
             operation
             for operation in self.operations.values()
@@ -114,7 +116,7 @@ async def test_delete_job_view_fails_closed_when_cleanup_ledger_is_missing():
     )
 
     with patch.object(documents, "document_catalog", catalog):
-        response = await documents.get_delete_job(operation.id, None)
+        response = await documents.get_delete_job(operation.id, SimpleNamespace(id=7))
 
     assert response.status == "failed"
     assert response.error == "CLEANUP_JOB_MISSING"
@@ -156,7 +158,7 @@ async def test_delete_job_view_prioritizes_dead_letter_over_running_cleanup():
     )
 
     with patch.object(documents, "document_catalog", catalog):
-        response = await documents.get_delete_job(operation.id, None)
+        response = await documents.get_delete_job(operation.id, SimpleNamespace(id=7))
 
     assert response.status == "cleanup_failed"
     assert response.cleanup_job_id == "cleanup-dead"
@@ -191,7 +193,7 @@ async def test_delete_job_view_maps_the_persisted_cleanup_failure_step(failed_st
     )
 
     with patch.object(documents, "document_catalog", catalog):
-        response = await documents.get_delete_job(operation.id, None)
+        response = await documents.get_delete_job(operation.id, SimpleNamespace(id=7))
 
     assert response.current_step == failed_step
     steps = {step.key: step for step in response.steps}
@@ -222,7 +224,7 @@ async def test_delete_job_route_hides_a_foreign_tenant_retirement_operation():
         patch.object(documents, "document_catalog", catalog),
         pytest.raises(AppError) as hidden,
     ):
-        await documents.get_delete_job(foreign.id, None)
+        await documents.get_delete_job(foreign.id, SimpleNamespace(id=7))
 
     assert hidden.value.code == ErrorCode.NOT_FOUND
     assert catalog.cleanup_queries == []
@@ -235,7 +237,7 @@ async def test_repeated_completed_retirements_keep_distinct_terminal_job_ids():
     catalog = _RetirementCatalog([first, second])
 
     with patch.object(documents, "document_catalog", catalog):
-        responses = await documents.list_delete_jobs(None)
+        responses = await documents.list_delete_jobs(SimpleNamespace(id=7))
 
     assert [response.job_id for response in responses] == [first.id, second.id]
     assert all(response.status == "completed" for response in responses)

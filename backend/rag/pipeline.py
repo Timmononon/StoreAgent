@@ -172,6 +172,7 @@ class MultiFactPlan(ComplexityResult):
 
 class RAGState(TypedDict):
     tenant_id: str
+    owner_id: int | None
     original_question: str
     question: str
     query: str
@@ -344,15 +345,21 @@ def _retrieve_for_state(state: RAGState, query: str) -> dict:
     deadline, cancellation = _provider_runtime(state)
     tenant_id = _required_tenant_id(state.get("tenant_id"))
     ctx = get_rag_runtime_context(state.get("runtime_context_id"))
-    retrieval_snapshot = None
-    if ctx is not None:
-        retrieval_snapshot = ctx.get_or_resolve_rag_retrieval_snapshot(
-            lambda: resolve_retrieval_snapshot(
-                tenant_id=tenant_id,
-                deadline=deadline,
-                cancellation=cancellation,
-            )
+    owner_id = state.get("owner_id")
+    if ctx is None or type(owner_id) is not int or owner_id < 1:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED, "缺少检索授权上下文", status_code=403
         )
+    if ctx.owner_id != owner_id:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "知识库归属不匹配", status_code=403)
+    retrieval_snapshot = ctx.get_or_resolve_rag_retrieval_snapshot(
+        lambda: resolve_retrieval_snapshot(
+            tenant_id=tenant_id,
+            owner_id=owner_id,
+            deadline=deadline,
+            cancellation=cancellation,
+        )
+    )
     return retrieve_documents(
         query,
         top_k=(
@@ -362,6 +369,7 @@ def _retrieve_for_state(state: RAGState, query: str) -> dict:
         ),
         tenant_id=tenant_id,
         retrieval_snapshot=retrieval_snapshot,
+        owner_id=owner_id,
         deadline=deadline,
         cancellation=cancellation,
         **(
@@ -401,11 +409,14 @@ def _initial_state(
     *,
     tenant_id: str | None = None,
     runtime_context_id: str | None = None,
+    owner_id: int | None = None,
     model_snapshot: ModelCatalogSnapshot | dict | None = None,
     is_sub_agent: bool = False,
     rag_step_group: Optional[str] = None,
     rag_step_group_label: Optional[str] = None,
 ) -> dict:
+    if ctx is None and runtime_context_id is not None:
+        ctx = get_rag_runtime_context(runtime_context_id)
     if tenant_id is None and ctx is not None:
         tenant_id = ctx.require_tenant_id()
     tenant_id = _required_tenant_id(tenant_id)
@@ -417,6 +428,7 @@ def _initial_state(
         model_snapshot = model_snapshot.model_dump(mode="json")
     return {
         "tenant_id": tenant_id,
+        "owner_id": ctx.owner_id if ctx is not None else owner_id,
         "original_question": question,
         "question": question,
         "query": question,
@@ -1184,6 +1196,7 @@ def _fanout_sub_questions(state: RAGState):
             _initial_state(
                 sq,
                 tenant_id=state.get("tenant_id"),
+                owner_id=state.get("owner_id"),
                 runtime_context_id=state.get("runtime_context_id"),
                 model_snapshot=state.get("model_snapshot"),
                 is_sub_agent=True,
@@ -1686,6 +1699,10 @@ def resume_rag_from_hitl(
             status_code=409,
             stage="hitl_resume",
         ) from exc
+    if snapshot.values.get("owner_id") != ctx.owner_id:
+        raise AppError(
+            ErrorCode.RUN_STATE_CONFLICT, "HITL checkpoint 账号不匹配", status_code=409
+        )
     if checkpoint_tenant_id != request_tenant_id:
         raise AppError(
             ErrorCode.RUN_STATE_CONFLICT,
@@ -1720,6 +1737,7 @@ def run_rag_graph(question: str, ctx: RunRequestContext) -> dict:
             _initial_state(
                 question,
                 tenant_id=ctx.require_tenant_id(),
+                owner_id=ctx.owner_id,
                 runtime_context_id=runtime_context_id,
                 model_snapshot=ctx.model_catalog_snapshot(),
             ),

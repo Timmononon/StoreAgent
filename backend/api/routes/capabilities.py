@@ -7,7 +7,7 @@ from backend.capabilities.control_service import (
     capability_control_service,
 )
 from backend.core.errors import AppError, ErrorCode
-from backend.db.models import User
+from backend.auth.principal import Principal
 from backend.infra.auth import get_current_user
 from backend.schemas.capabilities import (
     CapabilityControlPlaneResponse,
@@ -33,7 +33,7 @@ def get_capability_control_service() -> CapabilityControlService:
     return capability_control_service
 
 
-def _require_admin(user: User) -> None:
+def _require_admin(user: Principal) -> None:
     if user.role != "admin":
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
@@ -50,7 +50,7 @@ async def _apply(service: CapabilityControlService) -> None:
 
 @router.get("/capabilities", response_model=CapabilityResponse)
 def get_capabilities(
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     catalog: CapabilityCatalog = Depends(get_capability_catalog),
 ) -> CapabilityResponse:
     return CapabilityResponse.model_validate(
@@ -63,7 +63,7 @@ def get_capabilities(
     response_model=CapabilityControlPlaneResponse,
 )
 async def get_capability_control_plane(
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -79,7 +79,7 @@ async def get_capability_control_plane(
 )
 async def create_managed_skill(
     request: ManagedSkillCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -101,7 +101,7 @@ async def create_managed_skill(
 async def update_managed_skill(
     name: str,
     request: ManagedSkillUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -123,7 +123,7 @@ async def update_managed_skill(
 )
 async def delete_managed_skill(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityDeleteResponse:
     _require_admin(current_user)
@@ -143,7 +143,7 @@ async def delete_managed_skill(
 )
 async def create_managed_tool(
     request: ManagedHttpToolCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -165,7 +165,7 @@ async def create_managed_tool(
 async def update_managed_tool(
     name: str,
     request: ManagedHttpToolUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -187,7 +187,7 @@ async def update_managed_tool(
 )
 async def delete_managed_tool(
     name: str,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityDeleteResponse:
     _require_admin(current_user)
@@ -206,7 +206,7 @@ async def delete_managed_tool(
 )
 async def update_sql_assistant(
     request: SqlAssistantConfigUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)
@@ -227,7 +227,7 @@ async def update_sql_assistant(
 )
 async def update_web_research(
     request: WebResearchConfigUpdateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
     service: CapabilityControlService = Depends(get_capability_control_service),
 ) -> CapabilityControlPlaneResponse:
     _require_admin(current_user)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.auth.principal import current_role
+
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
@@ -84,15 +86,15 @@ class ThreadRepository:
         self._session_factory = session_factory
 
     @staticmethod
-    def _user(db: Session, username: str) -> User | None:
-        return db.query(User).filter(User.username == username).first()
+    def _user(db: Session, actor_id: int) -> User | None:
+        return db.query(User).filter(User.id == actor_id).first()
 
-    def current_user_access(self, username: str) -> UserAccessSnapshot:
+    def current_user_access(self, actor_id: int) -> UserAccessSnapshot:
         """Read the current database role without trusting request-token claims."""
 
         db = self._session_factory()
         try:
-            user = self._user(db, username)
+            user = self._user(db, actor_id)
             if user is None:
                 raise AppError(
                     ErrorCode.AUTHENTICATION_REQUIRED,
@@ -102,7 +104,7 @@ class ThreadRepository:
             return UserAccessSnapshot(
                 user_db_id=user.id,
                 username=user.username,
-                role=user.role,
+                role=current_role(user.id),
             )
         finally:
             db.close()
@@ -180,7 +182,7 @@ class ThreadRepository:
 
     def append_message(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
         message: MessageAppend,
         *,
@@ -190,7 +192,7 @@ class ThreadRepository:
         db = self._session_factory()
         try:
             with db.begin():
-                user = self._user(db, username)
+                user = self._user(db, actor_id)
                 if not user:
                     return None
                 thread = self._get_or_create_thread(
@@ -249,14 +251,14 @@ class ThreadRepository:
 
     def create_assistant_placeholder(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
         run_id: str,
         *,
         expected_version: int | None = None,
     ) -> MessageRecord | None:
         return self.append_message(
-            username,
+            actor_id,
             thread_id,
             MessageAppend(
                 role="ai",
@@ -270,7 +272,7 @@ class ThreadRepository:
 
     def finalize_message(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
         message_id: int,
         *,
@@ -281,7 +283,7 @@ class ThreadRepository:
         db = self._session_factory()
         try:
             with db.begin():
-                user = self._user(db, username)
+                user = self._user(db, actor_id)
                 if not user:
                     return None
                 thread = (
@@ -319,7 +321,7 @@ class ThreadRepository:
 
     def list_messages_before(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
         *,
         before: int | None,
@@ -329,7 +331,7 @@ class ThreadRepository:
 
         db = self._session_factory()
         try:
-            user = self._user(db, username)
+            user = self._user(db, actor_id)
             if not user:
                 return None
             thread = self._thread_query(db, user.id, thread_id).first()
@@ -374,14 +376,14 @@ class ThreadRepository:
     def create_thread(
         self,
         *,
-        username: str,
+        actor_id: int,
         thread_id: str,
         title: str | None = None,
     ) -> None:
         db = self._session_factory()
         try:
             with db.begin():
-                user = self._user(db, username)
+                user = self._user(db, actor_id)
                 if user is None:
                     raise AppError(
                         ErrorCode.AUTHENTICATION_REQUIRED,
@@ -405,12 +407,12 @@ class ThreadRepository:
 
     def get_thread_summary(
         self,
-        username: str,
+        actor_id: int,
         thread_id: str,
     ) -> ThreadSummaryRecord | None:
         db = self._session_factory()
         try:
-            user = self._user(db, username)
+            user = self._user(db, actor_id)
             if user is None:
                 return None
             row = (
@@ -436,10 +438,10 @@ class ThreadRepository:
         finally:
             db.close()
 
-    def list_thread_summaries(self, username: str) -> list[ThreadSummaryRecord]:
+    def list_thread_summaries(self, actor_id: int) -> list[ThreadSummaryRecord]:
         db = self._session_factory()
         try:
-            user = self._user(db, username)
+            user = self._user(db, actor_id)
             if user is None:
                 return []
             rows = (
@@ -471,11 +473,11 @@ class ThreadRepository:
         finally:
             db.close()
 
-    def delete_thread(self, username: str, thread_id: str) -> bool:
+    def delete_thread(self, actor_id: int, thread_id: str) -> bool:
         db = self._session_factory()
         try:
             with db.begin():
-                user = self._user(db, username)
+                user = self._user(db, actor_id)
                 if not user:
                     return False
                 thread = (

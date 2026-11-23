@@ -23,10 +23,19 @@
         <AuthPanel v-else-if="!authStore.isAuthenticated" />
 
         <template v-else>
-          <DocumentSettings v-if="chatStore.activeNav === 'settings'" />
-          <ModelCenter v-else-if="chatStore.activeNav === 'models'" />
+          <UserManagement v-if="chatStore.activeNav === 'users' && authStore.isAdmin" />
+          <DocumentSettings v-else-if="chatStore.activeNav === 'settings'" />
+          <section v-else-if="chatStore.activeNav === 'personal-model'" class="personal-model-page">
+            <ModelConnectionForm :key="authStore.currentUser?.username" scope="me" />
+          </section>
+          <ModelCenter
+            v-else-if="chatStore.activeNav === 'models' && authStore.isAdmin"
+            :key="authStore.currentUser?.username"
+          />
           <CapabilityAdmin v-else-if="chatStore.activeNav === 'capabilities-admin'" />
-          <RagEvaluationWorkbench v-else-if="chatStore.activeNav === 'evaluations'" />
+          <RagEvaluationWorkbench
+            v-else-if="chatStore.activeNav === 'evaluations' && authStore.isAdmin"
+          />
           <template v-else>
             <HistorySidebar />
             <ChatArea />
@@ -51,6 +60,7 @@ import { useThreadStore } from '@/stores/threads';
 import { useRunsStore } from '@/stores/runs';
 import { useCapabilityStore } from '@/stores/capabilities';
 import { useCapabilityAdminStore } from '@/stores/capabilityAdmin';
+import { useDocumentStore } from '@/stores/documents';
 import { useModelStore } from '@/stores/models';
 import { useEvaluationStore } from '@/stores/evaluations';
 import knowledgeMark from '@/assets/images/knowledge-mark.svg';
@@ -60,7 +70,11 @@ const ChatArea = defineAsyncComponent(() => import('@/components/Chat/ChatArea.v
 const DocumentSettings = defineAsyncComponent(
   () => import('@/components/Documents/DocumentSettings.vue')
 );
+const UserManagement = defineAsyncComponent(() => import('@/components/Users/UserManagement.vue'));
 const ModelCenter = defineAsyncComponent(() => import('@/components/Models/ModelCenter.vue'));
+const ModelConnectionForm = defineAsyncComponent(
+  () => import('@/components/Models/ModelConnectionForm.vue')
+);
 const CapabilityAdmin = defineAsyncComponent(
   () => import('@/components/Capabilities/CapabilityAdmin.vue')
 );
@@ -79,6 +93,7 @@ const ApprovalDialog = defineAsyncComponent(
 
 const authStore = useAuthStore();
 const chatStore = useChatStore();
+const documentStore = useDocumentStore();
 const threadStore = useThreadStore();
 const runsStore = useRunsStore();
 const capabilityStore = useCapabilityStore();
@@ -107,13 +122,15 @@ watch(
   () => authStore.currentUser?.username || null,
   (username, previousUsername) => {
     if (username === previousUsername) return;
+    documentStore.resetForAccount();
     chatStore.resetWorkspace();
     threadStore.$reset();
     modelStore.reset();
     evaluationStore.reset();
     capabilityAdminStore.reset();
     if (username) void capabilityStore.fetchCatalog().catch(() => undefined);
-  }
+  },
+  { flush: 'sync' }
 );
 
 const handleUnauthorized = () => {
@@ -153,3 +170,12 @@ onUnmounted(() => {
   evaluationStore.stopPolling();
 });
 </script>
+
+<style scoped>
+.personal-model-page {
+  width: 100%;
+  height: 100%;
+  padding: 25px;
+  overflow-y: auto;
+}
+</style>

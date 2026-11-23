@@ -42,6 +42,7 @@ class RunRequestContext:
     output_queue: Optional[asyncio.Queue] = None
     loop: Optional[asyncio.AbstractEventLoop] = None
 
+    _owner_id: int | None = field(default=None, repr=False)
     _tenant_id: str | None = field(default=None, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock)
     _active: bool = True
@@ -74,6 +75,7 @@ class RunRequestContext:
         output_queue: asyncio.Queue,
         model_snapshot: ModelCatalogSnapshot | None = None,
         tenant_id: str | None = None,
+        owner_id: int | None = None,
     ) -> RunRequestContext:
         return cls(
             user_id=user_id,
@@ -81,6 +83,7 @@ class RunRequestContext:
             output_queue=output_queue,
             loop=asyncio.get_running_loop(),
             _tenant_id=_optional_tenant_id(tenant_id),
+            _owner_id=owner_id,
             _model_snapshot=model_snapshot,
         )
 
@@ -92,13 +95,19 @@ class RunRequestContext:
         thread_id: str,
         model_snapshot: ModelCatalogSnapshot | None = None,
         tenant_id: str | None = None,
+        owner_id: int | None = None,
     ) -> RunRequestContext:
         return cls(
             user_id=user_id,
             thread_id=thread_id,
             _tenant_id=_optional_tenant_id(tenant_id),
+            _owner_id=owner_id,
             _model_snapshot=model_snapshot,
         )
+
+    @property
+    def owner_id(self) -> int | None:
+        return self._owner_id
 
     @property
     def tenant_id(self) -> str | None:

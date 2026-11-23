@@ -42,6 +42,9 @@ class ApplicationSettings(_EnvSettings):
 
 
 class ModelSettings(_EnvSettings):
+    credential_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="MODEL_CREDENTIAL_KEY"
+    )
     api_key: SecretStr = Field(default=SecretStr(""), validation_alias="ARK_API_KEY")
     base_url: str = Field(default="", validation_alias="BASE_URL")
     answer_model: str = Field(default="", validation_alias="MODEL")
@@ -1429,6 +1432,7 @@ class AppSettings(BaseModel):
     def redacted_dict(self) -> dict:
         payload = self.model_dump(mode="json")
         payload["models"]["api_key"] = "***"
+        payload["models"]["credential_key"] = "***"
         payload["rerank"]["api_key"] = "***"
         payload["security"]["jwt_secret_key"] = "***"
         payload["security"]["admin_invite_code"] = "***"

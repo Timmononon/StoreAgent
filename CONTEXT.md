@@ -1,5 +1,7 @@
 # StoreAgent Knowledge Agent Platform
 
+**账号（Account）** 由 Spring 与 MySQL 管理。Account ID 是 Thread、Run、知识库及管理员审计使用的不可变身份。PostgreSQL 的 `account_refs` 保存身份引用和显示标签，当前角色与启用状态均从账号服务获取。
+
 StoreAgent 是知识库优先的智能任务平台。它以持久化 **Thread**、可恢复 **Run**、版本化 **Event** 和可审计 **Tool** 执行为核心，让 RAG、HITL 与专业 Skill 共享同一运行生命周期。
 
 ## Language
@@ -35,7 +37,7 @@ _Avoid_: Follow-up chat、重新提问
 ### Knowledge and evidence
 
 **Knowledge Base**:
-可按 Tenant 与权限范围检索的一组 **Document**。
+属于一个 Tenant 和一个不可变账号 ID 的一组 **Document**。同一账号可持有多个历史知识库，新账号拥有个人默认库。文档查询、后台任务视图与聊天检索均验证账号归属。
 _Avoid_: Collection、folder
 
 **Document**:
@@ -72,6 +74,9 @@ _Avoid_: Model env、API Key 配置、模型单例
 **Model Assignment**:
 控制面中从 Answer、Fast、Grader 或 Evaluator 角色到一个已启用 Model Profile 的当前映射；修改只影响后续创建的 Run 与 RAG Evaluation Job。
 _Avoid_: 当前 Run 模型、全局 MODEL 值
+
+**Model Connection**:
+账号为个人问答保存的模型地址、模型名和加密凭据的版本。管理员可单独配置评测裁判连接。新任务将适用连接的身份与版本冻结到 Model Snapshot。
 
 **Model Snapshot**:
 Run 或 RAG Evaluation Job 创建时冻结的完整无 Secret 模型目录；它保存角色、Model Profile 版本与 catalog hash，并在恢复、重试和 HITL 期间保持不变。
@@ -140,7 +145,7 @@ _Avoid_: Workspace、organization（除非产品未来明确引入独立概念�
   Message 的正文或终态不会推进 Thread append version。
 - 一个 **Run** 产生多个 **Event**，最多有一个当前 **Checkpoint**，并投影到一个 assistant Message。
 - 一个 **Document** 有多个 **Document Version**，但任一时刻最多发布一个当前版本。
-- 一个 **Model Assignment** 恰好把一个模型角色映射到零或一个 **Model Profile**；新 Run 创建时把所有当前 Assignment 冻结成同一个 **Model Snapshot**。
+- 一个 **Model Assignment** 恰好把一个平台模型角色映射到零或一个 **Model Profile**。创建 Run 或 Evaluation Job 时，适用的个人或评测连接与平台分配共同决定该任务的 **Model Snapshot**。
 - 一个 **RAG Evaluation Job** 只消费一个 **RAG Evaluation Dataset** fingerprint，并冻结自己的 baseline、GatePolicy 与 Model Snapshot；每个 Case 有独立持久状态。
 - 一个 **Skill** 允许零到多个 **Tool**；每次 Tool 调用都必须先产生 **Guardrail Decision**。
 - **Sandbox Execution** 是 Tool 的一种隔离实现，不替代 Guardrail Decision。

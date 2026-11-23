@@ -69,7 +69,7 @@ def _app(*, authenticated: bool = True) -> tuple[FastAPI, SimpleNamespace]:
     app = FastAPI()
     install_exception_handlers(app)
     app.include_router(routes.router)
-    user = SimpleNamespace(username="alice", role="user")
+    user = SimpleNamespace(id=1, username="alice", role="user")
     if authenticated:
         app.dependency_overrides[get_current_user] = lambda: user
     return app, user
@@ -110,7 +110,7 @@ def test_authenticated_create_run_uses_user_identity() -> None:
     assert response.json()["created"] is True
     assert response.json()["thread_version"] == 2
     create_run.assert_called_once_with(
-        username="alice",
+        actor_id=1,
         thread_id="thread-1",
         message="run code",
         idempotency_key="request-1",
@@ -121,10 +121,10 @@ def test_authenticated_create_run_uses_user_identity() -> None:
         channel="run",
         approved_tools=frozenset(),
     )
-    spawn_once.assert_awaited_once_with(username="alice", run_id="run_123")
+    spawn_once.assert_awaited_once_with(actor_id=1, run_id="run_123")
 
 
-def test_get_run_passes_username_to_service() -> None:
+def test_get_run_passes_actor_id_to_service() -> None:
     app, _ = _app()
     get_run = Mock(return_value=_run_record())
 
@@ -136,10 +136,10 @@ def test_get_run_passes_username_to_service() -> None:
 
     assert response.status_code == 200
     assert response.json()["id"] == "run_123"
-    get_run.assert_called_once_with(username="alice", run_id="run_123")
+    get_run.assert_called_once_with(actor_id=1, run_id="run_123")
 
 
-def test_get_run_events_passes_username_and_returns_next_cursor() -> None:
+def test_get_run_events_passes_actor_id_and_returns_next_cursor() -> None:
     app, _ = _app()
     event = new_run_event(
         sequence=4,
@@ -159,7 +159,7 @@ def test_get_run_events_passes_username_and_returns_next_cursor() -> None:
     assert response.json()["events"][0]["event_id"] == event.event_id
     assert response.json()["next_after"] == 4
     read_after.assert_called_once_with(
-        username="alice",
+        actor_id=1,
         run_id="run_123",
         after=2,
         limit=25,
@@ -182,8 +182,8 @@ def test_stream_cursor_uses_maximum_available_cursor(
     app, _ = _app()
     subscriptions: list[dict[str, object]] = []
 
-    async def subscribe(*, username: str, run_id: str, after: int):
-        subscriptions.append({"username": username, "run_id": run_id, "after": after})
+    async def subscribe(*, actor_id: int, run_id: str, after: int):
+        subscriptions.append({"actor_id": actor_id, "run_id": run_id, "after": after})
         if False:
             yield None
 
@@ -201,7 +201,7 @@ def test_stream_cursor_uses_maximum_available_cursor(
     assert response.headers["content-type"].startswith("text/event-stream")
     assert subscriptions == [
         {
-            "username": "alice",
+            "actor_id": 1,
             "run_id": "run_123",
             "after": expected_cursor,
         }
@@ -279,7 +279,7 @@ def test_canonical_run_route_does_not_implicitly_create_thread() -> None:
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     with session_factory.begin() as db:
-        db.add(User(username="alice", password_hash="hash", role="user"))
+        db.add(User(username="alice"))
     app, _ = _app()
     from tests.support import static_model_control
 
@@ -345,8 +345,8 @@ def test_create_run_stream_returns_reserved_run_identity() -> None:
     reserve_run = AsyncMock(return_value=_reservation(run_id="run_created"))
     subscriptions: list[dict[str, object]] = []
 
-    async def subscribe(*, username: str, run_id: str, after: int):
-        subscriptions.append({"username": username, "run_id": run_id, "after": after})
+    async def subscribe(*, actor_id: int, run_id: str, after: int):
+        subscriptions.append({"actor_id": actor_id, "run_id": run_id, "after": after})
         if False:
             yield None
 
@@ -368,7 +368,7 @@ def test_create_run_stream_returns_reserved_run_identity() -> None:
     assert reserve_run.await_args.kwargs["user"] is user
     assert reserve_run.await_args.kwargs["thread_id"] == "thread-1"
     assert reserve_run.await_args.kwargs["request"].message == "run code"
-    assert subscriptions == [{"username": "alice", "run_id": "run_created", "after": 9}]
+    assert subscriptions == [{"actor_id": 1, "run_id": "run_created", "after": 9}]
 
 
 def test_create_run_stream_emits_the_reserved_event_without_reading_it_back() -> None:
@@ -376,8 +376,8 @@ def test_create_run_stream_emits_the_reserved_event_without_reading_it_back() ->
     reserve_run = AsyncMock(return_value=_reservation(run_id="run_created"))
     subscriptions: list[dict[str, object]] = []
 
-    async def subscribe(*, username: str, run_id: str, after: int):
-        subscriptions.append({"username": username, "run_id": run_id, "after": after})
+    async def subscribe(*, actor_id: int, run_id: str, after: int):
+        subscriptions.append({"actor_id": actor_id, "run_id": run_id, "after": after})
         if False:
             yield None
 
@@ -393,4 +393,4 @@ def test_create_run_stream_emits_the_reserved_event_without_reading_it_back() ->
 
     assert "event: run.created" in response.text
     assert '"sequence":1' in response.text
-    assert subscriptions == [{"username": "alice", "run_id": "run_created", "after": 1}]
+    assert subscriptions == [{"actor_id": 1, "run_id": "run_created", "after": 1}]

@@ -42,23 +42,20 @@ def empty_model_snapshot() -> dict:
 
 
 class User(Base):
-    __tablename__ = "users"
+    """Business ownership and immutable display label. Credentials live in MySQL."""
+
+    __tablename__ = "account_refs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(
         String(100), unique=True, index=True, nullable=False
     )
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), default="user", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
     )
 
     threads = relationship(
         "Thread", back_populates="user", cascade="all, delete-orphan"
-    )
-    refresh_tokens = relationship(
-        "RefreshToken", back_populates="user", cascade="all, delete-orphan"
     )
     model_profiles = relationship(
         "ModelProfile",
@@ -73,7 +70,7 @@ class Thread(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("account_refs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     thread_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     status: Mapped[str] = mapped_column(
@@ -140,7 +137,7 @@ class Run(Base):
         ForeignKey("threads.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("account_refs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     tenant_id: Mapped[str] = mapped_column(
         String(64), default="default", nullable=False, index=True
@@ -290,7 +287,7 @@ class RunCheckpoint(Base):
         ForeignKey("threads.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("account_refs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     checkpoint_id: Mapped[str] = mapped_column(String(128), nullable=False)
     hitl_token: Mapped[str | None] = mapped_column(
@@ -314,25 +311,18 @@ class RunCheckpoint(Base):
     run = relationship("Run", back_populates="checkpoints")
 
 
-class RefreshToken(Base):
-    __tablename__ = "refresh_tokens"
+class ModelConnectionVersion(Base):
+    """Immutable endpoint/key pair. A null owner is the administrator's evaluation scope."""
 
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        nullable=False,
-        index=True,
-    )
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime, default=utcnow, nullable=False
-    )
+    __tablename__ = "model_connection_versions"
+    __table_args__ = (Index("ix_model_connection_owner_revision", "owner_id", "id"),)
 
-    user = relationship("User", back_populates="refresh_tokens")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    profile_id: Mapped[str] = mapped_column(String(38), unique=True)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("account_refs.id"))
+    model_name: Mapped[str] = mapped_column(String(160))
+    base_url: Mapped[str] = mapped_column(String(512))
+    sealed_key: Mapped[bytes | None] = mapped_column()
 
 
 class ModelProfile(Base):
@@ -366,7 +356,7 @@ class ModelProfile(Base):
     )
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("account_refs.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -395,7 +385,7 @@ class ModelAssignment(Base):
         index=True,
     )
     updated_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("account_refs.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -445,7 +435,7 @@ class CapabilitySkillProfile(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     source: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
@@ -499,7 +489,7 @@ class CapabilityHttpToolProfile(Base):
     )
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
@@ -561,7 +551,7 @@ class SqlAssistantProfile(Base):
         Numeric(10, 3), default=Decimal("300"), nullable=False
     )
     updated_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
@@ -584,7 +574,7 @@ class RagEvaluationDataset(Base):
     payload_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     case_count: Mapped[int] = mapped_column(Integer, nullable=False)
     created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False
@@ -647,7 +637,7 @@ class RagEvaluationJob(Base):
     error_detail_redacted: Mapped[str | None] = mapped_column(Text, nullable=True)
     report_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -721,7 +711,9 @@ class RagEvaluationCaseRecord(Base):
 class KnowledgeBase(Base):
     __tablename__ = "knowledge_bases"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "name", name="uq_knowledge_base_tenant_name"),
+        UniqueConstraint(
+            "tenant_id", "owner_id", "name", name="uq_knowledge_base_owner_name"
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -730,7 +722,7 @@ class KnowledgeBase(Base):
     )
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     owner_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("account_refs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
     catalog_revision: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -763,7 +755,7 @@ class Document(Base):
     )
     canonical_name: Mapped[str] = mapped_column(String(255), nullable=False)
     owner_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("account_refs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     current_version_id: Mapped[str | None] = mapped_column(
         ForeignKey(
@@ -1181,7 +1173,7 @@ class ToolAudit(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+        ForeignKey("account_refs.id", ondelete="SET NULL"), nullable=True, index=True
     )
     thread_id: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     run_id: Mapped[str | None] = mapped_column(

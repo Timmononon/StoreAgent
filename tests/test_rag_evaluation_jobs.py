@@ -98,7 +98,7 @@ def _environment():
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with factory.begin() as db:
-        db.add(User(username="admin", password_hash="hash", role="admin"))
+        db.add(User(username="admin"))
     repository = RagEvaluationRepository(factory)
     service = RagEvaluationService(
         repository,

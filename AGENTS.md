@@ -27,9 +27,10 @@ StoreAgent 是知识库优先、面向真实运行与评测的 Agent 平台。�
 
 主要技术栈：
 
-- 后端：Python 3.12、FastAPI、Pydantic、SQLAlchemy、PostgreSQL、Redis、Milvus、LangChain/LangGraph、`uv`。
+- 主后端：Java 21、Spring Boot、Spring Security、MySQL、Flyway，源码位于 `identity/`。
+- Agent 引擎：Python 3.12、FastAPI、Pydantic、SQLAlchemy、PostgreSQL、Redis、Milvus、LangChain/LangGraph、`uv`。
 - 前端：Vue 3、TypeScript、Pinia、Axios、Vite、Sass、Vitest、Playwright、`npm`。
-- 生产形态：API、Indexing Worker、Evaluation Worker 分进程运行；PostgreSQL、Redis、Milvus 为共享基础设施；前端构建由 FastAPI 同源托管。
+- 生产形态：API、Indexing Worker、Evaluation Worker 分进程运行；PostgreSQL、Redis、Milvus 为共享基础设施；前端构建由 Spring Boot 同源托管。
 
 ## 事实来源与阅读顺序
 

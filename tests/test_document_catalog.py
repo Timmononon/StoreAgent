@@ -42,7 +42,7 @@ class DocumentCatalogTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
         with self.Session.begin() as db:
-            db.add(User(id=1, username="alice", password_hash="hash", role="user"))
+            db.add(User(id=1, username="alice"))
         self.catalog = DocumentCatalog(self.Session)
         self.knowledge_base = self.catalog.ensure_knowledge_base(
             tenant_id="tenant-a",
@@ -72,6 +72,93 @@ class DocumentCatalogTests(unittest.TestCase):
             size_bytes=len(content),
             processing_profile=profile or BuildProfile(embedding_model="embed-v1"),
             vector_collection="documents_v2",
+        )
+
+    def test_two_owners_can_publish_the_same_name_without_sharing_files_jobs_or_evidence(
+        self,
+    ):
+        from backend.documents.retrieval import DocumentRetrievalScope
+
+        with self.Session.begin() as db:
+            db.add(User(id=2, username="bob"))
+        other = self.catalog.ensure_knowledge_base(
+            tenant_id="tenant-a", owner_id=2, name="default"
+        )
+        self.assertNotEqual(self.knowledge_base.id, other.id)
+        first = self.reserve("Alice's notes")
+        second = self.catalog.reserve_upload(
+            tenant_id="tenant-a",
+            knowledge_base_id=other.id,
+            owner_id=2,
+            canonical_name=first.document.canonical_name,
+            content_sha256=digest("Bob's notes"),
+            source_object_key="objects/bob",
+            media_type="application/pdf",
+            size_bytes=11,
+            processing_profile=BuildProfile(embedding_model="embed-v1"),
+            vector_collection="documents_v2",
+        )
+        for item in (first, second):
+            self.publish(item)
+        for owner, own, foreign in [(1, first, second), (2, second, first)]:
+            self.assertEqual(
+                [
+                    r.id
+                    for r in self.catalog.list_documents(
+                        tenant_id="tenant-a", owner_id=owner
+                    )
+                ],
+                [own.document.id],
+            )
+            self.assertEqual(
+                [
+                    j.id
+                    for j in self.catalog.list_jobs(
+                        tenant_id="tenant-a", owner_id=owner
+                    )
+                ],
+                [own.job.id],
+            )
+            with self.assertRaises(AppError) as denied:
+                self.catalog.get_job(
+                    job_id=foreign.job.id, tenant_id="tenant-a", owner_id=owner
+                )
+            self.assertEqual(denied.exception.status_code, 404)
+            snapshot = DocumentRetrievalScope(self.catalog).resolve(
+                tenant_id="tenant-a", owner_id=owner
+            )
+            self.assertEqual(snapshot.current_document_count, 1)
+            self.assertEqual(
+                snapshot.targets[0].document_version_ids, (own.version.id,)
+            )
+            self.assertNotIn(foreign.version.id, snapshot.targets[0].filter_expr)
+            self.assertFalse(
+                self.catalog.retire(
+                    tenant_id="tenant-a",
+                    owner_id=owner,
+                    document_id=foreign.document.id,
+                    canonical_name="guide.pdf",
+                ).found
+            )
+        self.catalog.retire(
+            tenant_id="tenant-a",
+            owner_id=1,
+            canonical_name="guide.pdf",
+            retirement_job_id="private-retirement",
+        )
+        with self.assertRaises(AppError) as denied:
+            self.catalog.get_retirement_job(
+                tenant_id="tenant-a", owner_id=2, job_id="private-retirement"
+            )
+        self.assertEqual(denied.exception.status_code, 404)
+        self.assertEqual(
+            self.catalog.list_retirement_jobs(tenant_id="tenant-a", owner_id=2), []
+        )
+        self.assertEqual(
+            self.catalog.list_documents(tenant_id="tenant-a", owner_id=2)[
+                0
+            ].current_version.id,
+            second.version.id,
         )
 
     def test_batch_reservation_reuses_the_same_candidates_and_jobs(self):

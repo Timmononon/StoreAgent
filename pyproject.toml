@@ -12,8 +12,9 @@ dependencies = [
     "requests>=2.32.0",
     "pymilvus>=2.5.0,<3",
     "python-multipart>=0.0.9",
-    "pydantic>=2.8.0",
+    "pydantic>=2.12",
     "pydantic-settings>=2.4.0",
+    "cryptography>=46",
     "httpx>=0.27.0",
     "jsonschema>=4.23.0",
     "alembic>=1.13.0",
@@ -88,7 +89,6 @@ url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [project.scripts]
-storeagent-auth-cleanup = "backend.auth.cleanup:main"
 storeagent-indexing-worker = "backend.workers.indexing:main"
 storeagent-registry = "backend.tools.registry_cli:main"
 
@@ -113,7 +113,6 @@ python_version = "3.12"
 files = [
     "backend/agent/context.py",
     "backend/agent/runtime.py",
-    "backend/api/routes/auth.py",
     "backend/auth",
     "backend/core/errors.py",
     "backend/events/contracts.py",

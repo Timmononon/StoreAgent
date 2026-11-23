@@ -83,6 +83,25 @@ test('creates a Secret-free Model Profile and assigns it to the Evaluator role',
       await route.fulfill({ json: controlPlane });
       return;
     }
+    if (path === '/v1/models/evaluation/connection') {
+      if (request.method() === 'PUT') {
+        expect(request.postDataJSON()).toEqual({
+          base_url: 'https://judge.vendor.net/v1',
+          model_name: 'dedicated-judge',
+          api_key: 'judge-fixture',
+        });
+        await route.fulfill({
+          json: {
+            configured: true,
+            base_url: 'https://judge.vendor.net/v1',
+            model_name: 'dedicated-judge',
+          },
+        });
+      } else {
+        await route.fulfill({ json: { configured: false, base_url: '', model_name: '' } });
+      }
+      return;
+    }
     if (request.method() === 'POST' && path === '/v1/models') {
       createdRequest = request.postDataJSON();
       const created = profile('evaluator', {
@@ -118,11 +137,18 @@ test('creates a Secret-free Model Profile and assigns it to the Evaluator role',
 
   await expect(page.getByRole('heading', { name: '模型中心' })).toBeVisible();
   await expect(page.getByText('服务端已配置')).toBeVisible();
-  await expect(page.getByText(/仅从 ARK_API_KEY 读取/)).toBeVisible();
-  await expect(page.getByLabel(/api key/i)).toHaveCount(0);
+  await expect(page.getByText(/平台默认 Key 由服务器的 ARK_API_KEY 提供/)).toBeVisible();
+  const judge = page.getByRole('region', { name: '评测裁判模型' });
+  await judge.getByLabel('模型地址').fill('https://judge.vendor.net/v1');
+  await judge.getByLabel('模型名称').fill('dedicated-judge');
+  await judge.getByLabel('API Key').fill('judge-fixture');
+  await judge.getByRole('button', { name: '保存连接' }).click();
+  await expect(judge.getByText('已保存专用连接')).toBeVisible();
+  await expect(judge.getByLabel('API Key')).toHaveValue('');
 
   await page.getByRole('button', { name: '新建 Model Profile' }).click();
   const dialog = page.getByRole('dialog', { name: '新建 Model Profile' });
+  await expect(dialog.getByLabel(/api key/i)).toHaveCount(0);
   await dialog.getByLabel('显示名称').fill('Evaluator Profile v2');
   await dialog.getByLabel('模型标识').fill('evaluator-model-v2');
   await dialog.getByLabel('Base URL').fill('https://eval.example.test/v1');
