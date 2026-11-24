@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | storeagent-api | 8000 | Java 21 / Spring Boot，登录、用户管理、同源入口与 SSE 转发 |
 | storeagent-engine | 18083 | FastAPI，Thread、Run、Checkpoint、Event、文档与检索 |
+| storeagent-reranker | 127.0.0.1:8091 | 使用服务器 GPU 为已召回的知识库片段打分 |
 | Spring 内部账号目录 | 18120 | 后台任务按不可变账号 ID 复查当前角色和启用状态 |
 | storeagent-mysql | 3306 | MySQL 8.4，账号、密码哈希、角色、会话和管理审计 |
 | storeagent-indexing、storeagent-evaluation | 无公共端口 | 处理持久化任务，沿用 PostgreSQL、Redis 和 Milvus |
@@ -22,7 +23,7 @@
 
 ```bash
 cd /mnt/e/StoreAgent
-systemctl is-active storeagent-api storeagent-engine storeagent-indexing storeagent-evaluation storeagent-mysql
+systemctl is-active storeagent-api storeagent-engine storeagent-indexing storeagent-evaluation storeagent-mysql storeagent-reranker
 curl --fail http://127.0.0.1:8000/health/ready
 sudo systemctl restart storeagent-api
 ```
@@ -37,6 +38,14 @@ mvn -B -f identity/pom.xml clean verify
 ```
 
 运行环境由 `/etc/storeagent-identity/live.java.env` 与 `live.engine.env` 分别注入。JVM 需要 `IDENTITY_JDBC_URL`、`IDENTITY_DB_USER`、`IDENTITY_DB_PASSWORD`、`ACCESS_SIGNING_KEY`、`ENGINE_SIGNING_KEY`、`DIRECTORY_KEY`、`DIRECTORY_PORT`、`ENGINE_PORT`、`FRONTEND_DIST`、`REDIS_URL` 和 `RATE_LIMIT_HMAC_KEY`。公开令牌、内部令牌、限流与账号目录各用独立随机密钥。Python 共享内部签名密钥和账号目录配置，仅在 MySQL 持有账号 credential。正式 HTTPS 域名接入时同步设置对应的精确 Origin 和 Secure Cookie。限流按直接对端计费，隧道和端口转发中的多个用户可能共用 IP 配额。
+
+### 本地 GPU 重排
+
+知识库检索使用服务器的 `storeagent-reranker`。模型文件位于 `E:\StoreAgent\.deployment\models\bge-reranker-v2-m3`。GTX 1060 使用独立环境 `/opt/storeagent-reranker-pascal` 中的 PyTorch 2.7.1+cu118 和 Transformers 4.57.6。模型版本和 HTTP 协议见[本地 GPU Reranker](multihop-rag-benchmark.md#本地-gpu-reranker)。
+
+引擎与评测 Worker 启动时会拉起重排服务。`live.engine.env` 中的 `RERANK_BINDING_HOST` 指向 `http://127.0.0.1:8091`。systemd 从 `/etc/storeagent-identity/rerank-credential.env` 向服务端和调用方注入同一个 `RERANK_API_KEY`，该文件由 root 持有，权限为 `0600`。
+
+在服务器的 WSL 中运行 `curl -fsS http://127.0.0.1:8091/health`，确认 `ready=true`、`device=cuda`。公共入口的 `/health/ready` 应显示 `provider_runtime.rerank.enabled=true`。要确认某次知识库检索实际调用了模型，检查该次 RAG Trace 的 `rerank_applied=true` 和 `rerank_fallback_applied=false`。
 
 ## 首次迁移与恢复
 
