@@ -105,6 +105,7 @@ export const useCapabilityAdminStore = defineStore('capability-admin', {
     ): Promise<CapabilityControlPlane> {
       this.saving = true;
       this.error = '';
+      // 开始新操作时清除旧成功提示，失败后只呈现本次操作的结果。
       this.notice = '';
       try {
         this.controlPlane = await operation();
