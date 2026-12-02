@@ -88,6 +88,7 @@ export const useDocumentStore = defineStore('documents', {
 
   actions: {
     resetForAccount() {
+      // 重置后保留递增代次，让切换账号前发出的异步响应自动失效。
       const next = this.generation + 1;
       this.stopUploadJobPolling();
       this.stopAllDeleteJobPolling();
