@@ -79,6 +79,7 @@ export function updateSqlAssistantConfig(
 }
 
 export function updateWebResearchConfig(enabled: boolean): Promise<CapabilityControlPlane> {
+  // 控制面只提交启用开关，Provider 凭据不作为浏览器请求字段传输。
   return controlRequest(
     api.put<CapabilityControlPlane>('/v1/capabilities/web-research', { enabled })
   );
