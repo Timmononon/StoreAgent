@@ -328,6 +328,7 @@ export const useRunsStore = defineStore('runs', {
           this.setTransport(reservation.runId, 'closed', 0, publicError);
           return started;
         } finally {
+          // 仅清理本次连接，避免旧 reader 结束时移除同一 Run 的新连接。
           if (controllers.get(reservation.runId) === controller) {
             controllers.delete(reservation.runId);
             const current = this.byId[reservation.runId];
