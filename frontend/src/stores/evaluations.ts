@@ -54,6 +54,7 @@ export const useEvaluationStore = defineStore('evaluations', {
       return state.jobs.filter((job) => ACTIVE_STATUSES.has(job.status));
     },
     completedJobs(state): RagEvaluationJob[] {
+      // 执行成功且报告已存在才供结果展示，不能仅靠终态判断报告可用。
       return state.jobs.filter((job) => job.status === 'succeeded' && job.report);
     },
   },
