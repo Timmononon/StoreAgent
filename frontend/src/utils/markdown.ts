@@ -105,6 +105,7 @@ function sanitizeMarkdownHtml(html: string): string {
 // Customize the code renderer in marked for syntax highlighting
 const renderer = new marked.Renderer();
 renderer.code = (code, language) => {
+  // 未注册语言按纯文本高亮，避免将任意语言标签直接传给高亮器。
   const validLanguage = language && hljs.getLanguage(language) ? language : 'plaintext';
   const highlighted = hljs.highlight(code, { language: validLanguage }).value;
   return `<pre><code class="hljs language-${validLanguage}">${highlighted}</code></pre>`;
