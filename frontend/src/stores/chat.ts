@@ -54,6 +54,7 @@ function publicMessageContent(message: ThreadMessage): string {
   const activation = `/${skillName}`;
   if (!message.content.startsWith(activation)) return message.content;
   const remainder = message.content.slice(activation.length);
+  // 激活命令必须在单词边界结束，避免把共享前缀的普通文本误当成命令。
   if (remainder && !/^\s/.test(remainder)) return message.content;
   const body = remainder.trimStart();
   if (skillName !== 'sandbox') return body;
