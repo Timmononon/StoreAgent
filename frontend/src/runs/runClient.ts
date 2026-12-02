@@ -23,6 +23,7 @@ export function createIdempotencyKey(scope: 'run' | 'resume' = 'run'): string {
 }
 
 function authorization(token: string) {
+  // 使用调用方传入的 token 构造请求头，保留本次 Run 操作的凭据来源。
   return {
     headers: {
       Authorization: `Bearer ${token}`,
