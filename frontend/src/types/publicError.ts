@@ -146,6 +146,7 @@ export function normalizePublicErrorInfo(
 ): PublicErrorInfo {
   const outer = asRecord(value) || {};
   const nested = asRecord(outer.error);
+  // HTTP 嵌套错误与扁平错误共用后续归一化流程，避免两套文案判定。
   const source = nested || outer;
   const rawCode = safeString(source.code ?? outer.error_code ?? defaults.code, 64);
   const code = rawCode && CODE_PATTERN.test(rawCode) ? rawCode : 'INTERNAL_ERROR';
