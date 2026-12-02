@@ -277,6 +277,7 @@ export const useCapabilityStore = defineStore('capabilities', {
       const { [normalized]: _removed, ...remaining } = this.selectedSkillByThread;
       this.selectedSkillByThread = remaining;
       if (this.activeThreadId === normalized) {
+        // 当前会话的能力被移除时一并清理审批草稿，不能沿用旧确认范围。
         this.selectedSkillName = null;
         this.pendingApprovalDraft = null;
       }
