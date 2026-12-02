@@ -49,6 +49,7 @@ export const useThreadStore = defineStore('threads', {
       this.historyError = '';
       try {
         const rows = await listThreads();
+        // 列表返回时重新核对主体，旧账号请求不能写入新账号的历史列表。
         if (isCurrentPrincipal(session)) this.threads = rows.map(toThreadListItem);
       } catch (error) {
         if (!isCurrentPrincipal(session)) return;
