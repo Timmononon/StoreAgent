@@ -2,6 +2,8 @@
 
 Windows 自托管部署使用 Spring 公共入口与独立 MySQL。服务器上的 systemd 启动、备份、账号迁移与恢复操作见 [Spring 主后端部署](spring-identity.md)。
 
+现有 Spring 实例升级请先看[平台服务运维](platform-services.md)，核对 Flyway V5、Alembic 0023、入口并发和可选 RabbitMQ。平台事件的契约文件需要随 Python 代码一起发布。
+
 本文描述当前 canonical 部署流程。`docker-compose.prod.yml` 只管理基础依赖，不包含应用镜像或
 应用进程；API、索引 worker 与 RAG 评估 worker 由部署平台分别托管。
 

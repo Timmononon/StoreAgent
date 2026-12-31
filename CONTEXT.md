@@ -113,6 +113,15 @@ _Avoid_: Same-site trust、CORS wildcard
 IP、username、Bearer 或 Cookie。
 _Avoid_: Route counter、raw identity key
 
+**Account Limit Policy**
+由 MySQL 保存的账号提问与上传频率覆盖值和更新版本。空值沿用业务入口默认策略。更改策略不会重建当前窗口，也不会撤销账号会话。
+
+**Platform Event**
+文档发布、索引最终失败或 Run 终结时，同一事务写入 Outbox 的最小业务事实，用于生成个人通知和每日用量。其标识、租户、账号和时间由服务端产生。它不能代替 Run Event、Event Journal 或 SSE。
+
+**Daily Run Usage**
+在一个 Tenant 内按账号和北京时间结束日期去重统计的 Run 数，分为成功、失败、取消。此数值不表示 HTTP 请求量、Token 用量或费用。
+
 ### Extensibility and safety
 
 **Skill**:

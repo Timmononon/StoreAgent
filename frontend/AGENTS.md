@@ -41,6 +41,9 @@ frontend/src/
 ├── stores/runs.ts              # durable Run、cursor、重放、HITL、取消
 ├── stores/chat.ts              # Run Event → assistant Message/RAG 步骤投影
 ├── stores/documents.ts         # Document 与构建/清理 Job
+├── stores/requestLimits.ts     # 当前账号的提问与上传频率响应、重置和重试提示
+├── stores/inbox.ts             # 未读数、通知分页与已读确认
+├── stores/scopedRequest.ts     # 面板请求取消与迟到响应隔离
 ├── stores/models.ts            # Model control plane
 ├── stores/capabilityAdmin.ts   # Skill/Tool 管理状态
 ├── stores/evaluations.ts       # Dataset/Job/Case/趋势
@@ -63,7 +66,7 @@ Server state、认证和长生命周期 timer 由 Store/专用 Module 拥有。�
 - 允许 `sessionStorage` 保存的只是“待撤销 tombstone”等非 credential 协调标志；不得保存 token。
 - 同标签页 refresh 使用共享 Promise；支持 Web Locks 时跨标签串行。获得锁后重检 generation、tombstone、旧 token 和 username subject。
 - Axios 对 401 最多重试一次，并且只在请求仍属于同一 access token/username 时使用刷新结果。
-- 登录主体变化或退出时清理 Thread、Run、Document、Model、Capability、Evaluation 状态以及 timer/AbortController；不能让 A 用户请求落入 B 用户状态。
+- 登录主体变化或退出时清理 Thread、Run、Document、Model、Capability、Evaluation、通知和请求频率状态以及 timer/AbortController；不能让 A 用户请求落入 B 用户状态。
 
 后端认证协议变化同时读取 `../backend/auth/AGENTS.md` 并补前后端竞态测试。
 
@@ -85,6 +88,7 @@ create/reserve Run
 - 只有 `onEvent`/reducer 成功后才更新 `lastSequence` 和持久 cursor。
 - `run.completed`、`run.failed`、`run.cancelled` 是 terminal；`message.completed` 负责 assistant Message 正文/状态，两者不可互相替代。
 - 关闭 reader、AbortController、切换页面或浏览器断网只停止观察，不取消后端 Run。
+- 提问窗口只采集创建 Run 的 POST 响应头。重连、回放和 HITL 的通用限流响应不能覆盖它。上传窗口单独记录。
 - “停止”操作先请求后端 cancel，UI 可显示 `cancelling`，但必须等待权威 terminal Event 才显示 cancelled。
 - HITL 清除/恢复的是同一 Run；不要把补充答案作为新普通消息创建第二个 Run。
 
@@ -126,7 +130,7 @@ create/reserve Run
 - 纯状态/协议逻辑使用同目录 `*.spec.ts`，覆盖成功、畸形输入、重复/缺口、终态与竞态。
 - Store 测试使用 fake API/timer，验证账号切换、轮询取消、重试次数和 stale response。
 - 组件测试验证用户可见行为，不依赖私有实现细节。
-- Playwright E2E 使用 route mock，覆盖未登录 Shell 与 `create Run → Event stream → reducer → assistant Message` 的真实浏览器投影，不依赖本地模型/数据库/Redis/Milvus。
+- Playwright E2E 从 `e2e/fixtures.ts` 导入 test，复用登录后未读数的 route mock。测试覆盖未登录 Shell 与 `create Run → Event stream → reducer → assistant Message` 的真实浏览器投影，不依赖本地模型/数据库/Redis/Milvus。
 - 不用随意 `setTimeout` 修复 flaky；等待明确 DOM、Store 或 Promise 条件，并使用 fake timers 处理退避。
 
 ## 按变更类型验证

@@ -6,6 +6,9 @@
 
 ## 本地验证
 
+Java 账号与审计、真实 PostgreSQL、Redis、RabbitMQ、死信恢复及可选性能实验的独立门禁见[平台服务验证](platform-services.md#隔离验证)。关闭测试开关只运行离线部分。普通 pytest 和 Maven 的跳过项需要单独核对。
+Java CI 使用专用回环 MySQL 和 Redis 13 号库执行个人用量集成测试。k6、GC 日志与 JFR 仅在[显式压测](java-performance.md)中运行。
+
 先安装锁定依赖：
 
 ```bash
