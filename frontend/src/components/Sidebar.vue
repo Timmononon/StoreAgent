@@ -1,5 +1,5 @@
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ 'sidebar-admin': authStore.isAdmin }">
     <div class="sidebar-header">
       <div class="logo-icon" aria-hidden="true">
         <img :src="knowledgeMark" class="brand-mark-image" alt="" />
@@ -61,6 +61,20 @@
       >
         <i class="fa-solid fa-sliders" aria-hidden="true"></i><span>我的模型</span>
       </button>
+      <button
+        v-if="authStore.isAuthenticated"
+        type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'activity' }]"
+        aria-label="消息与用量"
+        title="消息与用量"
+        :aria-current="chatStore.activeNav === 'activity' ? 'page' : undefined"
+        @click="chatStore.activeNav = 'activity'"
+      >
+        <i class="fa-regular fa-bell" aria-hidden="true"></i><span>消息与用量</span>
+        <small v-if="inbox.unread" class="nav-count" :title="inbox.unread + ' 条未读通知'">{{
+          inbox.unread > 99 ? '99+' : inbox.unread
+        }}</small>
+      </button>
       <span v-if="authStore.isAdmin" class="nav-group-label nav-group-admin">管理与评估</span>
       <button
         v-if="authStore.isAdmin"
@@ -110,6 +124,17 @@
       >
         <i class="fa-solid fa-flask-vial"></i>
         <span>RAG 评估</span>
+      </button>
+      <button
+        v-if="authStore.isAdmin"
+        type="button"
+        :class="['nav-btn', { active: chatStore.activeNav === 'operations' }]"
+        aria-label="运行状态"
+        title="运行状态"
+        :aria-current="chatStore.activeNav === 'operations' ? 'page' : undefined"
+        @click="chatStore.activeNav = 'operations'"
+      >
+        <i class="fa-solid fa-wave-square" aria-hidden="true"></i><span>运行状态</span>
       </button>
     </nav>
 
@@ -196,6 +221,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useThreadStore } from '@/stores/threads';
 import { useCapabilityStore } from '@/stores/capabilities';
+import { useInboxStore } from '@/stores/inbox';
 import type { ThreadListItem } from '@/types/threads';
 import knowledgeMark from '@/assets/images/knowledge-mark.svg';
 
@@ -211,6 +237,7 @@ const authStore = useAuthStore();
 const chatStore = useChatStore();
 const threadStore = useThreadStore();
 const capabilityStore = useCapabilityStore();
+const inbox = useInboxStore();
 
 const recentThreads = computed(() => threadStore.threads.slice(0, 4));
 

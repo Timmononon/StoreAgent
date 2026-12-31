@@ -21,6 +21,33 @@ function headerValue(headers: unknown, name: string): unknown {
   return source[name] ?? source[name.toLowerCase()];
 }
 
+export interface RequestWindow {
+  limit: number;
+  remaining: number;
+  resetAt: number;
+}
+
+export function readRequestWindow(headers: unknown): RequestWindow | null {
+  const read = (name: string) => {
+    const value = headerValue(headers, name);
+    const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+    return typeof number === 'number' && Number.isSafeInteger(number) ? number : -1;
+  };
+  const limit = read('RateLimit-Limit');
+  const remaining = read('RateLimit-Remaining');
+  // The engine returns an absolute Unix timestamp in seconds, unlike Retry-After.
+  const resetAt = read('RateLimit-Reset') * 1000;
+  if (
+    limit < 1 ||
+    remaining < 0 ||
+    remaining > limit ||
+    resetAt <= Date.now() ||
+    resetAt > Date.now() + 86_400_000
+  )
+    return null;
+  return { limit, remaining, resetAt };
+}
+
 function retryAfterSeconds(response: UnknownRecord | null): number | undefined {
   const value = headerValue(response?.headers, 'Retry-After');
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
@@ -42,8 +69,9 @@ export class PublicRequestError extends Error implements PublicErrorInfo {
   readonly provider?: string;
   readonly retryAfterSeconds?: number;
   readonly requestId?: string;
+  readonly requestWindow: RequestWindow | null;
 
-  constructor(info: PublicErrorInfo) {
+  constructor(info: PublicErrorInfo, headers?: unknown) {
     super(info.message);
     this.name = 'PublicRequestError';
     this.code = info.code;
@@ -53,6 +81,7 @@ export class PublicRequestError extends Error implements PublicErrorInfo {
     this.provider = info.provider;
     this.retryAfterSeconds = info.retryAfterSeconds;
     this.requestId = info.requestId;
+    this.requestWindow = readRequestWindow(headers);
   }
 }
 
@@ -65,12 +94,14 @@ export function getPublicError(error: unknown): PublicRequestError {
   const retryAfter = retryAfterSeconds(response);
   if (asRecord(responseData?.error)) {
     return new PublicRequestError(
-      normalizePublicErrorInfo(responseData, { retryAfterSeconds: retryAfter })
+      normalizePublicErrorInfo(responseData, { retryAfterSeconds: retryAfter }),
+      response?.headers
     );
   }
   if (typeof responseData?.code === 'string') {
     return new PublicRequestError(
-      normalizePublicErrorInfo(responseData, { retryAfterSeconds: retryAfter })
+      normalizePublicErrorInfo(responseData, { retryAfterSeconds: retryAfter }),
+      response?.headers
     );
   }
 
@@ -115,7 +146,8 @@ export function getPublicError(error: unknown): PublicRequestError {
                 ? { code: 'INTERNAL_ERROR', retryable: true }
                 : { code: 'INVALID_REQUEST', retryable: false };
   return new PublicRequestError(
-    normalizePublicErrorInfo(statusError, { retryAfterSeconds: retryAfter })
+    normalizePublicErrorInfo(statusError, { retryAfterSeconds: retryAfter }),
+    response?.headers
   );
 }
 

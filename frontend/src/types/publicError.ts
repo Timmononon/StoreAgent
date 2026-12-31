@@ -45,6 +45,8 @@ const DEFAULT_MESSAGES: Record<string, string> = {
   NOT_FOUND: '请求的资源不存在',
   CONFLICT: '当前状态已发生变化，请刷新后重试',
   RATE_LIMITED: '请求过于频繁，请稍后重试',
+  RATE_LIMIT_UNAVAILABLE: '请求频率检查暂时不可用，请稍后重试',
+  CAPACITY_EXCEEDED: '当前服务繁忙，请稍后重试',
   MODEL_RATE_LIMITED: '上游模型服务当前繁忙，请稍后重试',
   MODEL_TIMEOUT: '上游模型响应超时，请稍后重试',
   MODEL_UNAVAILABLE: '模型服务暂时不可用，请稍后重试',
@@ -92,6 +94,8 @@ const PROVIDER_CODES = new Set([
 ]);
 
 const FIXED_CLIENT_MESSAGE_CODES = new Set([
+  'RATE_LIMIT_UNAVAILABLE',
+  'CAPACITY_EXCEEDED',
   ...Object.keys(WEB_ERROR_MESSAGES),
   'WEB_TOOL_RESULT_CONTEXT_BUDGET_EXCEEDED',
   'CONTEXT_TRIMMED',
@@ -101,6 +105,8 @@ const FIXED_CLIENT_MESSAGE_CODES = new Set([
 ]);
 
 const RETRYABLE_CODES = new Set([
+  'RATE_LIMIT_UNAVAILABLE',
+  'CAPACITY_EXCEEDED',
   'RATE_LIMITED',
   'MODEL_RATE_LIMITED',
   'MODEL_TIMEOUT',

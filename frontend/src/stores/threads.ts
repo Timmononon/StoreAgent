@@ -62,8 +62,10 @@ export const useThreadStore = defineStore('threads', {
     },
 
     async createThread(title?: string) {
+      const session = getAuthSession();
       try {
         const created = await createThreadRequest(title ? { title } : {});
+        if (!isCurrentPrincipal(session)) return null;
         const item = toThreadListItem(created);
         // 同一身份只保留一项，创建结果置顶时不重复插入已有会话。
         this.threads = [
@@ -72,6 +74,7 @@ export const useThreadStore = defineStore('threads', {
         ];
         return item;
       } catch (error) {
+        if (!isCurrentPrincipal(session)) return null;
         throw getPublicError(error);
       }
     },

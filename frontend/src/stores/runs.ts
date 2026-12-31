@@ -14,6 +14,7 @@ import {
   type CreatedRunEventStream,
 } from '@/events/runEventStream';
 import { useAuthStore } from '@/stores/auth';
+import { refusedBeforeCreate, useRequestLimits } from './requestLimits';
 import {
   cancelRun,
   createIdempotencyKey,
@@ -52,9 +53,9 @@ interface StartedRun {
   state: RunEventState;
 }
 
-const streamControllers = new WeakMap<object, Map<string, AbortController>>();
+const streamControllers = new WeakMap<object, Map<string | symbol, AbortController>>();
 
-function controllersFor(store: object): Map<string, AbortController> {
+function controllersFor(store: object): Map<string | symbol, AbortController> {
   let controllers = streamControllers.get(store);
   if (!controllers) {
     controllers = new Map();
@@ -96,6 +97,12 @@ function authToken(explicit?: string): string {
   return useAuthStore().token;
 }
 
+// Pinia replaces the account's Run map on $reset. A delayed response from the
+// previous map must not hydrate the new account or initiate another request.
+function requireWorkspace(owner: object, current: object) {
+  if (owner !== current) throw getPublicError({ name: 'AbortError' });
+}
+
 function beginCreateAttempt(
   pendingCreates: Record<string, PendingCreateAttempt>,
   command: CreateRunCommand
@@ -114,8 +121,20 @@ function beginCreateAttempt(
     message: command.message,
     idempotencyKey,
   };
+  const pending = pendingCreates[command.threadId];
+  const quota = useRequestLimits().observe('question');
   return {
     idempotencyKey,
+    onCreateHeaders: quota.received,
+    rejected(cause: unknown) {
+      const error = getPublicError(cause);
+      quota.rejected(error);
+      // A rejection says nothing about a previous request whose outcome is still unknown.
+      if (!existing && refusedBeforeCreate(error) && pendingCreates[command.threadId] === pending) {
+        delete pendingCreates[command.threadId];
+      }
+      return error;
+    },
     request: {
       message: command.message,
       idempotency_key: idempotencyKey,
@@ -238,17 +257,22 @@ export const useRunsStore = defineStore('runs', {
       idempotencyKey: string;
       state: RunEventState;
     }> {
-      const { idempotencyKey, request } = beginCreateAttempt(this.pendingCreates, command);
+      const pending = this.pendingCreates;
+      const { idempotencyKey, request, onCreateHeaders, rejected } = beginCreateAttempt(
+        pending,
+        command
+      );
 
       try {
-        const response = await createRun(command.threadId, request, command.token);
+        const response = await createRun(command.threadId, request, command.token, onCreateHeaders);
+        requireWorkspace(pending, this.pendingCreates);
         delete this.pendingCreates[command.threadId];
         const state = this.ensure(response.run.id, response.run.thread_id);
         state.idempotencyKey = idempotencyKey;
         this.hydrate(response.run.id, response.run);
         return { response, idempotencyKey, state };
       } catch (error) {
-        throw getPublicError(error);
+        throw rejected(error);
       }
     },
 
@@ -256,8 +280,15 @@ export const useRunsStore = defineStore('runs', {
       command: CreateRunCommand,
       onReserved?: (started: StartedRun) => void
     ): Promise<StartedRun> {
-      const { idempotencyKey, request } = beginCreateAttempt(this.pendingCreates, command);
+      const { idempotencyKey, request, onCreateHeaders, rejected } = beginCreateAttempt(
+        this.pendingCreates,
+        command
+      );
       const controller = new AbortController();
+      const controllers = controllersFor(this);
+      // Own the pending fetch before a Run ID exists, including during a 401 refresh.
+      const opening = Symbol();
+      controllers.set(opening, controller);
       let streamToken = command.token;
       let activeRunId: string | null = null;
       let openedStream: CreatedRunEventStream;
@@ -269,6 +300,7 @@ export const useRunsStore = defineStore('runs', {
             request,
             token: streamToken,
             signal: controller.signal,
+            onCreateHeaders,
             onEvent: (event) => this.apply(event),
             onOpen: () => {
               if (activeRunId) this.setTransport(activeRunId, 'open');
@@ -281,17 +313,21 @@ export const useRunsStore = defineStore('runs', {
         try {
           openedStream = await openStream();
         } catch (error) {
+          controller.signal.throwIfAborted();
           const publicError = getPublicError(error);
           if (publicError.code !== 'AUTHENTICATION_REQUIRED') throw publicError;
           try {
             streamToken = (await refreshAuthSession()).access_token;
           } catch {
+            controller.signal.throwIfAborted();
             expireAuthSession(streamToken);
             throw publicError;
           }
+          controller.signal.throwIfAborted();
           try {
             openedStream = await openStream();
           } catch (retryError) {
+            controller.signal.throwIfAborted();
             const retryPublicError = getPublicError(retryError);
             if (retryPublicError.code === 'AUTHENTICATION_REQUIRED') {
               expireAuthSession(streamToken);
@@ -300,6 +336,8 @@ export const useRunsStore = defineStore('runs', {
           }
         }
 
+        controller.signal.throwIfAborted();
+        controllers.delete(opening);
         delete this.pendingCreates[command.threadId];
         const { reservation } = openedStream;
         activeRunId = reservation.runId;
@@ -307,7 +345,6 @@ export const useRunsStore = defineStore('runs', {
         state.idempotencyKey = idempotencyKey;
         state.status = 'creating';
         const started = { reservation, idempotencyKey, state };
-        const controllers = controllersFor(this);
         controllers.get(reservation.runId)?.abort();
         controllers.set(reservation.runId, controller);
         this.setTransport(reservation.runId, 'connecting');
@@ -339,17 +376,23 @@ export const useRunsStore = defineStore('runs', {
         }
         return started;
       } catch (error) {
+        if (!activeRunId && !controller.signal.aborted) throw rejected(error);
         throw getPublicError(error);
+      } finally {
+        controllers.delete(opening);
       }
     },
 
     async get(runId: string, token?: string): Promise<RunRecord> {
+      const owner = this.byId;
       const response = await getRun(runId, authToken(token));
+      requireWorkspace(owner, this.byId);
       this.hydrate(runId, response);
       return response;
     },
 
     async replay(runId: string, threadId: string, token?: string): Promise<RunEventState> {
+      const owner = this.byId;
       let current = this.ensure(runId, threadId);
       if (current.lastSequence === 0 && current.terminal) {
         const idempotencyKey = current.idempotencyKey;
@@ -365,6 +408,7 @@ export const useRunsStore = defineStore('runs', {
           after: current.lastSequence,
           limit: 1000,
         });
+        requireWorkspace(owner, this.byId);
         if (!response.events.length) return current;
         for (const event of response.events) {
           const before = current.lastSequence;
@@ -420,6 +464,7 @@ export const useRunsStore = defineStore('runs', {
             });
             return this.byId[runId] || current;
           } catch (error) {
+            controller.signal.throwIfAborted();
             const publicError = getPublicError(error);
             if (publicError.code !== 'AUTHENTICATION_REQUIRED' || authRetry) {
               if (publicError.code === 'AUTHENTICATION_REQUIRED') {
@@ -431,11 +476,13 @@ export const useRunsStore = defineStore('runs', {
             authRetry = true;
             try {
               streamToken = (await refreshAuthSession()).access_token;
-              this.setTransport(runId, 'connecting');
             } catch {
+              controller.signal.throwIfAborted();
               expireAuthSession(streamToken);
               throw publicError;
             }
+            controller.signal.throwIfAborted();
+            this.setTransport(runId, 'connecting');
           }
         }
       } catch (error) {
@@ -453,6 +500,7 @@ export const useRunsStore = defineStore('runs', {
     },
 
     async resume(runId: string, command: ResumeRunCommand): Promise<RunResumeResponse> {
+      const owner = this.byId;
       const current = this.byId[runId];
       if (!current) {
         throw getPublicError({
@@ -502,18 +550,22 @@ export const useRunsStore = defineStore('runs', {
           },
           command.token
         );
+        requireWorkspace(owner, this.byId);
         this.hydrate(runId, response.run);
         await this.connect(runId, command.token);
         return response;
       } catch (error) {
         throw getPublicError(error);
       } finally {
-        const { [runId]: _finished, ...remaining } = this.resumeInFlight;
-        this.resumeInFlight = remaining;
+        if (owner === this.byId) {
+          const { [runId]: _finished, ...remaining } = this.resumeInFlight;
+          this.resumeInFlight = remaining;
+        }
       }
     },
 
     async cancel(runId: string, token?: string): Promise<RunRecord> {
+      const owner = this.byId;
       const current = this.byId[runId];
       const previous = current
         ? {
@@ -525,6 +577,7 @@ export const useRunsStore = defineStore('runs', {
       if (current && !current.terminal) current.status = 'cancelling';
       try {
         const response = await cancelRun(runId, authToken(token));
+        requireWorkspace(owner, this.byId);
         this.hydrate(runId, response);
         return response;
       } catch (error) {

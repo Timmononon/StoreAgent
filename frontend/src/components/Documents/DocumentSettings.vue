@@ -53,16 +53,27 @@
       <section class="documents-section">
         <div class="documents-section-head">
           <div>
-            <h2>全部文档</h2>
-            <p>{{ filteredDocuments.length }} 份资料可供检索</p>
+            <h2>{{ target ? '通知关联文档' : '全部文档' }}</h2>
+            <p v-if="!target">{{ filteredDocuments.length }} 份资料可供检索</p>
           </div>
-          <label class="document-search">
+          <button
+            v-if="target"
+            type="button"
+            class="settings-refresh-btn"
+            @click="documentStore.notificationTarget = null"
+          >
+            查看全部文档
+          </button>
+          <label v-else class="document-search">
             <i class="fa-solid fa-magnifying-glass"></i>
             <input v-model="searchQuery" type="search" placeholder="搜索文档名称…" />
           </label>
         </div>
+        <p v-if="target && !documentStore.documentsLoading" class="operation-notice" role="status">
+          {{ targetNotice }}
+        </p>
 
-        <div class="document-table-head">
+        <div v-if="!target || filteredDocuments.length" class="document-table-head">
           <span>名称</span>
           <span>片段</span>
           <span>状态</span>
@@ -75,7 +86,7 @@
           <p>正在读取 Document Catalog 与当前版本统计。</p>
         </div>
 
-        <div v-else-if="filteredDocuments.length === 0" class="empty-documents">
+        <div v-else-if="!target && filteredDocuments.length === 0" class="empty-documents">
           <img
             v-if="!searchQuery"
             :src="emptyKnowledge"
@@ -110,12 +121,20 @@ import emptyKnowledge from '@/assets/images/empty-knowledge.svg';
 
 const documentStore = useDocumentStore();
 const searchQuery = ref('');
+const target = computed(() => documentStore.notificationTarget);
 
 const totalChunks = computed(() =>
   documentStore.documents.reduce((total, document) => total + Number(document.chunk_count || 0), 0)
 );
 
 const filteredDocuments = computed(() => {
+  const focus = target.value;
+  if (focus) {
+    if (!focus.available) return [];
+    return documentStore.documents.filter(
+      (document) => document.document_id === focus.documentId && document.status !== 'deleted'
+    );
+  }
   const query = searchQuery.value.trim().toLowerCase();
   if (!query) return documentStore.documents;
   return documentStore.documents.filter(
@@ -123,6 +142,17 @@ const filteredDocuments = computed(() => {
       document.filename.toLowerCase().includes(query) ||
       document.file_type.toLowerCase().includes(query)
   );
+});
+
+const targetNotice = computed(() => {
+  const focus = target.value;
+  if (!focus || focus.available === null) return '暂时无法验证文档的访问权限，请刷新重试。';
+  const document = filteredDocuments.value[0];
+  if (!document) return '文档已删除或当前账号无权访问。';
+  if (!focus.published) return '通知所指的索引任务失败，以下显示文档的当前状态。';
+  if (document.current_version_id !== focus.versionId)
+    return '通知所指的版本已变更，以下显示最新状态。';
+  return '通知所指的版本已发布。';
 });
 
 const onRefresh = async () => {
@@ -136,6 +166,7 @@ const onRefresh = async () => {
 onMounted(onRefresh);
 
 onUnmounted(() => {
+  documentStore.notificationTarget = null;
   documentStore.stopAllDeleteJobPolling();
 });
 </script>

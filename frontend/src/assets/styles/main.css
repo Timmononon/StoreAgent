@@ -374,6 +374,9 @@ html[data-theme='light'] .workspace-switcher {
 
 .sidebar-nav {
   display: grid;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
   gap: 5px;
 }
 
@@ -3531,6 +3534,32 @@ span.cite-ref,
   }
 }
 
+@media (min-width: 721px) and (max-height: 960px) {
+  .sidebar-admin .sidebar-nav {
+    gap: 2px;
+  }
+
+  .sidebar-admin .nav-btn {
+    min-height: 34px;
+    padding-block: 7px;
+  }
+
+  .sidebar-admin .nav-group-admin {
+    margin-top: 6px;
+    padding-top: 8px;
+  }
+
+  .sidebar-admin .sidebar-section-label {
+    margin-top: 12px;
+  }
+}
+
+@media (min-width: 721px) and (max-height: 830px) {
+  .sidebar-admin .workspace-switcher {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .app-page {
     padding: 8px;
@@ -3573,10 +3602,12 @@ span.cite-ref,
   .sidebar-nav {
     display: flex;
     min-width: 0;
+    overflow-y: hidden;
     justify-content: flex-start;
     gap: 4px;
     overflow-x: auto;
     scrollbar-width: none;
+    scroll-snap-type: x proximity;
   }
 
   .sidebar-nav::-webkit-scrollbar {
@@ -3584,6 +3615,8 @@ span.cite-ref,
   }
 
   .nav-btn {
+    flex-shrink: 0;
+    scroll-snap-align: start;
     width: 40px;
     min-height: 40px;
     padding: 10px;

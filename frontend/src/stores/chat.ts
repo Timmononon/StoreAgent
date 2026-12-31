@@ -4,6 +4,7 @@ import { watch, type WatchStopHandle } from 'vue';
 import { useAuthStore } from './auth';
 import { useThreadStore } from './threads';
 import { useRunsStore } from './runs';
+import { refusedBeforeCreate } from './requestLimits';
 import { useCapabilityStore } from './capabilities';
 import type { RunEventState } from '@/events/runEventReducer';
 import { getThreadMessages } from '@/threads/threadClient';
@@ -89,6 +90,8 @@ export const useChatStore = defineStore('chat', {
       | 'history'
       | 'settings'
       | 'personal-model'
+      | 'activity'
+      | 'operations'
       | 'models'
       | 'evaluations'
       | 'capabilities-admin'
@@ -441,11 +444,13 @@ export const useChatStore = defineStore('chat', {
     },
 
     async restoreRunProjection(runId: string, threadId?: string) {
+      const workspace = this.messagesByThread;
       const authStore = useAuthStore();
       const runsStore = useRunsStore();
       const effectiveThreadId = threadId || this.threadId;
       this.attachRunProjection(runId, effectiveThreadId);
       const run = await runsStore.replay(runId, effectiveThreadId, authStore.token);
+      if (workspace !== this.messagesByThread) return;
       this.projectRunState(run);
       if (!run.terminal && run.status !== 'waiting_input') {
         void this.connectRun(runId, authStore.token);
@@ -454,6 +459,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     async restoreRecoverableRunsForThread(threadId: string) {
+      const workspace = this.messagesByThread;
       const runsStore = useRunsStore();
       const threadStore = useThreadStore();
       const messages = this.ensureThreadMessages(threadId);
@@ -485,6 +491,7 @@ export const useChatStore = defineStore('chat', {
         try {
           await this.restoreRunProjection(runId, threadId);
         } catch (error) {
+          if (workspace !== this.messagesByThread) return;
           const assistant = this.ensureThreadMessages(threadId).find(
             (message) => !message.isUser && message.runId === runId
           );
@@ -498,6 +505,7 @@ export const useChatStore = defineStore('chat', {
       };
 
       for (let index = 0; index < runIds.length; index += 4) {
+        if (workspace !== this.messagesByThread) return;
         await Promise.all(runIds.slice(index, index + 4).map(restore));
       }
     },
@@ -580,10 +588,12 @@ export const useChatStore = defineStore('chat', {
 
     async createNewThread(title?: string, initialSkillName?: string | null) {
       if (this.isCreatingThread) return null;
+      const workspace = this.messagesByThread;
       const selectedBeforeCreate = this.threadId;
       this.isCreatingThread = true;
       try {
         const thread = await useThreadStore().createThread(title);
+        if (!thread || workspace !== this.messagesByThread) return null;
         this.messagesByThread[thread.thread_id] = [];
         this.messagePagesByThread[thread.thread_id] = {
           previousCursor: null,
@@ -598,7 +608,7 @@ export const useChatStore = defineStore('chat', {
         }
         return thread;
       } finally {
-        this.isCreatingThread = false;
+        if (workspace === this.messagesByThread) this.isCreatingThread = false;
       }
     },
 
@@ -650,6 +660,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     async resumeHitl(hitl: HitlRequest, answer: string) {
+      const workspace = this.messagesByThread;
       if (!hitl.runId || !hitl.hitlToken) {
         alert('当前补充请求缺少可恢复的 Run 身份，请刷新对话后重试。');
         return;
@@ -681,16 +692,19 @@ export const useChatStore = defineStore('chat', {
           answer,
         });
       } catch (error) {
+        if (workspace !== this.messagesByThread) return;
         this.userInput = answer;
         this.projectRunState(run);
         const publicError = getPublicError(error);
         alert(publicError.message);
       } finally {
-        this.projectRunState(runsStore.byId[hitl.runId] || run);
+        if (workspace === this.messagesByThread)
+          this.projectRunState(runsStore.byId[hitl.runId] || run);
       }
     },
 
     async handleSend(options: SendOptions = {}) {
+      const workspace = this.messagesByThread;
       const authStore = useAuthStore();
       const threadStore = useThreadStore();
       const runsStore = useRunsStore();
@@ -747,7 +761,7 @@ export const useChatStore = defineStore('chat', {
               text.replace(/\s+/g, ' ').slice(0, 32),
               selectedSkillName
             );
-            if (!thread) return;
+            if (!thread || workspace !== this.messagesByThread) return;
             threadId = thread.thread_id;
           } catch (error) {
             const publicError = getPublicError(error);
@@ -757,6 +771,7 @@ export const useChatStore = defineStore('chat', {
         }
         const messages = this.ensureThreadMessages(threadId);
         const optimisticStartIndex = messages.length;
+        const priorCount = threadStore.threadById(threadId)?.message_count;
         const userMessage: Message = {
           text,
           isUser: true,
@@ -808,13 +823,22 @@ export const useChatStore = defineStore('chat', {
           this.mergeCachedThreadsIntoHistory();
           await startPromise;
         } catch (error) {
+          if (workspace !== this.messagesByThread || !workspace[threadId]) return;
           const publicError = getPublicError(error);
-          if (options.approvalConfirmed && !assistantMessage.runId) {
-            const currentMessages = this.ensureThreadMessages(threadId);
-            currentMessages.splice(optimisticStartIndex, 2);
-            if (this.threadId === threadId) this.messages = currentMessages;
-            this.userInput = text;
-            throw publicError;
+          const refused = refusedBeforeCreate(publicError) && !runsStore.pendingCreates[threadId];
+          if ((options.approvalConfirmed || refused) && !assistantMessage.runId) {
+            // History may have replaced the view while the POST was pending. Only
+            // remove the optimistic pair from the array in which we inserted it.
+            if (workspace[threadId] === messages) messages.splice(optimisticStartIndex, 2);
+            const thread = threadStore.threadById(threadId);
+            if (refused && thread && thread.activeRunStatus === 'creating' && !thread.activeRunId) {
+              threadStore.setRunView(threadId, null, null);
+              if (priorCount !== undefined)
+                thread.message_count = Math.max(priorCount, workspace[threadId].length);
+            }
+            if (this.threadId === threadId && !this.userInput) this.userInput = text;
+            if (options.approvalConfirmed) throw publicError;
+            return;
           }
           assistantMessage.isThinking = false;
           assistantMessage.status = 'failed';
@@ -823,7 +847,8 @@ export const useChatStore = defineStore('chat', {
           this.mergeCachedThreadsIntoHistory();
         }
       } finally {
-        if (options.approvalConfirmed) capabilityStore.clearApprovalConfirmation();
+        if (options.approvalConfirmed && workspace === this.messagesByThread)
+          capabilityStore.clearApprovalConfirmation();
       }
     },
 

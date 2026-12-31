@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
-import api from '@/utils/api';
+import api, { getPublicError } from '@/utils/api';
+import { useRequestLimits } from './requestLimits';
 import type {
   DocumentItem,
   UploadJob,
@@ -10,6 +11,13 @@ import type {
   DeleteJobStatus,
   DeleteStep,
 } from '@/types/document';
+
+interface NotificationTarget {
+  documentId: string;
+  versionId: string;
+  published: boolean;
+  available: boolean | null;
+}
 
 const ACTIVE_UPLOAD_JOB_STATUSES = new Set<UploadJobStatus>([
   'pending',
@@ -72,7 +80,9 @@ const latestJobsByKey = <T extends { job_id: string; updated_at?: string; create
 export const useDocumentStore = defineStore('documents', {
   state: () => ({
     generation: 0,
+    catalogRequest: 0,
     documents: [] as DocumentItem[],
+    notificationTarget: null as NotificationTarget | null,
     documentsLoading: false,
     workspaceNotice: '',
     selectedFile: null as File | null,
@@ -168,18 +178,31 @@ export const useDocumentStore = defineStore('documents', {
 
     async loadDocuments() {
       const generation = this.generation;
+      const request = ++this.catalogRequest;
+      const current = () => generation === this.generation && request === this.catalogRequest;
+      const target = this.notificationTarget;
+      if (target) target.available = null;
       this.documentsLoading = true;
       this.workspaceNotice = '';
       try {
         const response = await api.get('/documents');
-        if (generation !== this.generation) return;
-        this.documents = this.mergeDocumentsWithActiveDeletes(response.data.documents || []);
+        if (!current()) return;
+        const authorized: DocumentItem[] = response.data.documents || [];
+        if (target && this.notificationTarget === target) {
+          // Local progress rows may outlive the user's access to a document.
+          target.available = authorized.some(
+            (doc) => doc.document_id === target.documentId && doc.status !== 'deleted'
+          );
+        }
+        this.documents = this.mergeDocumentsWithActiveDeletes(authorized);
+        return authorized;
       } catch (error: any) {
-        if (generation !== this.generation) return;
+        if (!current()) return;
+        if (target) this.documents = [];
         const errMsg = error.response?.data?.detail || error.message || '加载文档列表失败';
         throw new Error(errMsg);
       } finally {
-        if (generation === this.generation) this.documentsLoading = false;
+        if (current()) this.documentsLoading = false;
       }
     },
 
@@ -316,6 +339,7 @@ export const useDocumentStore = defineStore('documents', {
 
       const formData = new FormData();
       formData.append('file', this.selectedFile);
+      const quota = useRequestLimits().observe('upload');
 
       try {
         const response = await api.post('/documents/upload/async', formData, {
@@ -330,18 +354,21 @@ export const useDocumentStore = defineStore('documents', {
         });
 
         if (generation !== this.generation) return;
+        quota.received(response.headers);
         const data = response.data;
         this.updateUploadStep('upload', 100, 'completed', '文档上传完成');
         this.uploadProgress = data.message;
         this.activeUploadJobId = data.job_id;
         this.startUploadJobPolling(data.job_id);
-      } catch (error: any) {
+      } catch (error) {
         if (generation !== this.generation) return;
-        const errMsg = error.response?.data?.detail || error.message || '上传失败';
+        const failure = getPublicError(error);
+        quota.rejected(failure);
+        const errMsg = failure.message;
         this.updateUploadStep('upload', 100, 'failed', errMsg);
         this.uploadProgress = '上传失败：' + errMsg;
         this.isUploading = false;
-        throw new Error(errMsg);
+        throw failure;
       }
     },
 

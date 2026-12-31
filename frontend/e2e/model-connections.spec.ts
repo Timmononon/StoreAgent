@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 test('ordinary user can save, revisit and clear only their own model connection', async ({
   page,

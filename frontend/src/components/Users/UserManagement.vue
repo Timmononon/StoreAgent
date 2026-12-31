@@ -45,38 +45,67 @@
         下一页
       </button>
     </nav>
-    <dialog ref="dialog" @close="dismiss" @cancel="onCancel">
+    <dialog ref="dialog" aria-labelledby="account-name" @close="dismiss" @cancel="onCancel">
       <div v-if="selected">
-        <h2>管理 {{ selected.username }}</h2>
-        <form @submit.prevent="save">
-          <label
-            >角色<select v-model="role" :disabled="busy || self">
-              <option value="user">普通用户</option>
-              <option value="admin">管理员</option>
-            </select></label
-          >
-          <label class="inline"
-            ><input type="checkbox" v-model="enabled" :disabled="busy || self" />启用账号</label
-          >
-          <p v-if="self">当前管理员不能停用自己或降低自己的权限。</p>
-          <button :disabled="busy || (selected.role === role && selected.enabled === enabled)">
-            保存权限与状态
+        <header class="account-heading">
+          <h2 id="account-name">{{ selected.username }}</h2>
+          <small>ID {{ selected.id }}</small>
+          <button type="button" :disabled="busy" aria-label="关闭" @click="dialog?.close()">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
           </button>
-        </form>
-        <form @submit.prevent="resetPassword">
-          <label
-            >新密码<input
-              type="password"
-              v-model="password"
-              maxlength="1024"
-              autocomplete="new-password"
-              :disabled="busy"
-          /></label>
-          <p>重置后，该用户需要用新密码重新登录。</p>
-          <button :disabled="busy || !password.trim()">重置密码</button>
-        </form>
-        <p v-if="dialogError" role="alert" class="error">{{ dialogError }}</p>
-        <button type="button" :disabled="busy" @click="dialog?.close()">关闭</button>
+        </header>
+        <div class="account-panels" role="group" aria-label="账号管理">
+          <button
+            v-for="panel in panels"
+            :key="panel"
+            type="button"
+            :aria-pressed="section === panel"
+            :disabled="busy"
+            @click="showPanel(panel)"
+          >
+            {{ panel }}
+          </button>
+        </div>
+        <AccountAudit v-if="section === '操作记录'" :key="selected.id" :account-id="selected.id" />
+        <AccountLimits
+          v-else-if="section === '请求频率'"
+          :key="selected.id"
+          :account-id="selected.id"
+          v-model:busy="busy"
+        />
+        <template v-else>
+          <form @submit.prevent="save">
+            <label
+              >角色<select v-model="role" :disabled="busy || self">
+                <option value="user">普通用户</option>
+                <option value="admin">管理员</option>
+              </select></label
+            >
+            <label class="inline"
+              ><input type="checkbox" v-model="enabled" :disabled="busy || self" />启用账号</label
+            >
+            <p v-if="self">当前管理员不能停用自己或降低自己的权限。</p>
+            <button
+              class="primary"
+              :disabled="busy || (selected.role === role && selected.enabled === enabled)"
+            >
+              保存权限与状态
+            </button>
+          </form>
+          <form @submit.prevent="resetPassword">
+            <label
+              >新密码<input
+                type="password"
+                v-model="password"
+                maxlength="1024"
+                autocomplete="new-password"
+                :disabled="busy"
+            /></label>
+            <p>重置后，该用户需要用新密码重新登录。</p>
+            <button :disabled="busy || !password.trim()">重置密码</button>
+          </form>
+          <p v-if="dialogError" role="alert" class="error">{{ dialogError }}</p>
+        </template>
       </div>
     </dialog>
   </section>
@@ -85,6 +114,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import api, { getPublicError } from '@/utils/api';
 import { useAuthStore } from '@/stores/auth';
+import AccountAudit from './AccountAudit.vue';
+import AccountLimits from './AccountLimits.vue';
 
 type Role = 'user' | 'admin';
 interface Account {
@@ -98,6 +129,8 @@ interface Page {
   total: number;
 }
 const auth = useAuthStore();
+const panels = ['权限与密码', '请求频率', '操作记录'] as const;
+const section = ref<(typeof panels)[number]>('权限与密码');
 const users = ref<Account[]>([]),
   total = ref(0),
   page = ref(0),
@@ -140,6 +173,7 @@ async function load(next: number) {
   }
 }
 function edit(a: Account) {
+  section.value = '权限与密码';
   selected.value = a;
   role.value = a.role;
   enabled.value = a.enabled;
@@ -147,6 +181,12 @@ function edit(a: Account) {
   dialogError.value = '';
   notice.value = '';
   dialog.value?.showModal();
+}
+function showPanel(panel: (typeof panels)[number]) {
+  if (busy.value || section.value === panel) return;
+  section.value = panel;
+  password.value = '';
+  dialogError.value = '';
 }
 function dismiss() {
   password.value = '';
@@ -198,7 +238,7 @@ onBeforeUnmount(() => {
 </script>
 <style scoped>
 .user-admin {
-  flex: 1;
+  height: 100%;
   min-width: 0;
   overflow: auto;
   padding: clamp(20px, 4vw, 56px);
@@ -219,6 +259,14 @@ nav,
   align-items: center;
   gap: 0.75rem;
 }
+.search input {
+  flex: 1;
+  min-width: 0;
+  max-width: 23rem;
+}
+.search {
+  margin-top: 1.2rem;
+}
 .table-wrap {
   overflow-x: auto;
   margin: 1.5rem 0;
@@ -233,50 +281,90 @@ td {
   padding: 0.9rem;
   border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
 }
-button,
-input,
-select {
+.user-admin :deep(:is(button, input, select)) {
   font: inherit;
   color: inherit;
-  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-  border-radius: 0.45rem;
-  padding: 0.45rem 0.7rem;
-  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.75rem;
+  background: var(--surface);
 }
-button {
+.user-admin :deep(button) {
   cursor: pointer;
 }
-button:disabled {
+.user-admin :deep(button:enabled:hover) {
+  border-color: var(--mint);
+}
+.user-admin :deep(button.primary),
+.account-panels button[aria-pressed='true'] {
+  color: var(--mint-ink);
+  background: var(--mint);
+  font-weight: 650;
+}
+.user-admin :deep(button:disabled) {
   opacity: 0.45;
   cursor: default;
 }
 dialog {
-  width: min(28rem, 90vw);
-  border: 1px solid #888;
-  border-radius: 0.8rem;
-  padding: 1.5rem;
-  color: CanvasText;
-  background: Canvas;
+  margin: auto;
+  width: min(36rem, 94vw);
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  padding: clamp(14px, 3vw, 24px);
+  color: var(--text);
+  background: var(--page-bg);
+  box-shadow: var(--card-shadow);
+  font-size: var(--font-ui);
 }
 dialog::backdrop {
   background: #0006;
 }
-dialog form {
-  display: grid;
-  gap: 0.7rem;
-  border-bottom: 1px solid #8885;
-  padding: 1rem 0;
+.account-heading,
+.account-panels {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   margin-bottom: 1rem;
 }
-dialog label {
+.account-heading h2 {
+  overflow-wrap: anywhere;
+}
+.account-heading button {
+  margin-left: auto;
+}
+.account-heading small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.account-panels {
+  flex-wrap: wrap;
+}
+dialog :deep(form) {
+  display: grid;
+  gap: 0.7rem;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+}
+dialog :deep(label) {
   display: flex;
   align-items: center;
   gap: 0.7rem;
 }
-dialog p {
-  margin: 0;
+dialog input[type='password'] {
+  min-width: 0;
+  flex: 1;
 }
-.error {
-  color: #b64139;
+dialog :deep(p) {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--font-small);
+  line-height: 1.55;
+}
+.user-admin :deep(.error) {
+  color: var(--danger);
 }
 </style>

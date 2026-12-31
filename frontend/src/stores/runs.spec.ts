@@ -219,8 +219,23 @@ describe('durable runs store', () => {
         on_disconnect: 'continue',
         approved_tools: [],
       }),
-      'token'
+      'token',
+      expect.any(Function)
     );
+  });
+
+  it('retains a previous ambiguous attempt when the next request is rate-limited', async () => {
+    const store = useRunsStore();
+    vi.mocked(createRun)
+      .mockRejectedValueOnce(new TypeError('socket closed'))
+      .mockRejectedValueOnce({ response: { status: 429 } });
+    const command = { threadId: 'thread-1', message: 'hello', token: 'token' };
+    await expect(store.create(command)).rejects.toMatchObject({ code: 'NETWORK_UNAVAILABLE' });
+    await expect(store.create(command)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(store.pendingCreates['thread-1']).toEqual({
+      message: 'hello',
+      idempotencyKey: 'run_generated_key',
+    });
   });
 
   it('rejects changing the payload while a create attempt is unresolved', async () => {
@@ -235,6 +250,56 @@ describe('durable runs store', () => {
     ).rejects.toMatchObject({ code: 'CONFLICT', retryable: false });
     expect(createRun).toHaveBeenCalledOnce();
   });
+
+  it('cancels pre-reservation observers on account reset and drops late responses', async () => {
+    const store = useRunsStore();
+    const pending = deferred<Awaited<ReturnType<typeof createRunEventStream>>>();
+    vi.mocked(createRunEventStream).mockReturnValueOnce(pending.promise);
+    const reserved = vi.fn();
+    const creating = store.start(
+      { threadId: 'thread-1', message: 'hello', token: 'alice' },
+      reserved
+    );
+    const signal = vi.mocked(createRunEventStream).mock.lastCall?.[0].signal;
+    store.disconnectAll();
+    store.$reset();
+    pending.resolve({
+      reservation: { runId: 'old-run', threadId: 'thread-1', threadVersion: 1 },
+      connect: async () => 0,
+    });
+    await expect(creating).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+    expect(signal?.aborted).toBe(true);
+    expect(reserved).not.toHaveBeenCalled();
+    expect(store.byId).toEqual({});
+  });
+
+  it.each(['read', 'resume', 'cancel'])(
+    'prevents a late %s response from repopulating a reset Run store',
+    async (operation) => {
+      const store = useRunsStore();
+      const pending = deferred<Awaited<ReturnType<typeof getRun>>>();
+      store.ensure('run_1', 'thread-1').status = 'waiting_input';
+      if (operation === 'read') vi.mocked(getRun).mockReturnValueOnce(pending.promise);
+      else if (operation === 'cancel') vi.mocked(cancelRun).mockReturnValueOnce(pending.promise);
+      else
+        vi.mocked(resumeRun).mockReturnValueOnce(
+          pending.promise.then((run) => ({ run, checkpoint_id: 'cp_1', created: true }))
+        );
+      vi.mocked(connectRunEventStream).mockReset();
+      const result =
+        operation === 'read'
+          ? store.get('run_1', 'alice')
+          : operation === 'resume'
+            ? store.resume('run_1', { token: 'alice', hitlToken: 'hitl_1', answer: 'one' })
+            : store.cancel('run_1', 'alice');
+      store.disconnectAll();
+      store.$reset();
+      pending.resolve(runRecord('running'));
+      await expect(result).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
+      expect(store.byId).toEqual({});
+      expect(connectRunEventStream).not.toHaveBeenCalled();
+    }
+  );
 
   it('uses one create-stream request and projects terminal state', async () => {
     vi.mocked(createRunEventStream).mockImplementation(async (options) => {

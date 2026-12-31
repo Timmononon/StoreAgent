@@ -27,7 +27,18 @@
 
         <template v-else>
           <HistoryPage v-if="chatStore.activeNav === 'history'" />
-          <UserManagement v-else-if="chatStore.activeNav === 'users' && authStore.isAdmin" />
+          <UserManagement
+            v-else-if="chatStore.activeNav === 'users' && authStore.isAdmin"
+            :key="authStore.currentUser?.username"
+          />
+          <PersonalActivity
+            v-else-if="chatStore.activeNav === 'activity'"
+            :key="authStore.currentUser?.username"
+          />
+          <OperationsOverview
+            v-else-if="chatStore.activeNav === 'operations' && authStore.isAdmin"
+            :key="authStore.currentUser?.username"
+          />
           <DocumentSettings v-else-if="chatStore.activeNav === 'settings'" />
           <div v-else-if="chatStore.activeNav === 'personal-model'" class="workspace-page">
             <ModelConnectionForm :key="authStore.currentUser?.username" scope="me" />
@@ -64,6 +75,8 @@ import { useAuthStore } from '@/stores/auth';
 import { useChatStore } from '@/stores/chat';
 import { useThreadStore } from '@/stores/threads';
 import { useRunsStore } from '@/stores/runs';
+import { useRequestLimits } from '@/stores/requestLimits';
+import { useInboxStore } from '@/stores/inbox';
 import { useCapabilityStore } from '@/stores/capabilities';
 import { useCapabilityAdminStore } from '@/stores/capabilityAdmin';
 import { useDocumentStore } from '@/stores/documents';
@@ -77,6 +90,12 @@ const DocumentSettings = defineAsyncComponent(
   () => import('@/components/Documents/DocumentSettings.vue')
 );
 const UserManagement = defineAsyncComponent(() => import('@/components/Users/UserManagement.vue'));
+const PersonalActivity = defineAsyncComponent(
+  () => import('@/components/Activity/PersonalActivity.vue')
+);
+const OperationsOverview = defineAsyncComponent(
+  () => import('@/components/Activity/OperationsOverview.vue')
+);
 const ModelCenter = defineAsyncComponent(() => import('@/components/Models/ModelCenter.vue'));
 const ModelConnectionForm = defineAsyncComponent(
   () => import('@/components/Models/ModelConnectionForm.vue')
@@ -103,6 +122,8 @@ const chatStore = useChatStore();
 const documentStore = useDocumentStore();
 const threadStore = useThreadStore();
 const runsStore = useRunsStore();
+const requestLimits = useRequestLimits();
+const inbox = useInboxStore();
 const capabilityStore = useCapabilityStore();
 const capabilityAdminStore = useCapabilityAdminStore();
 const modelStore = useModelStore();
@@ -129,6 +150,8 @@ watch(
   [() => authStore.currentUser?.username, () => authStore.currentUser?.role],
   ([username]) => {
     documentStore.resetForAccount();
+    requestLimits.reset();
+    inbox.reset();
     chatStore.resetWorkspace();
     threadStore.$reset();
     modelStore.reset();
@@ -136,6 +159,7 @@ watch(
     capabilityAdminStore.reset();
     if (username) {
       void chatStore.refreshHistory();
+      void inbox.load('badge');
       void capabilityStore.fetchCatalog().catch(() => undefined);
     }
   },
@@ -172,6 +196,8 @@ onUnmounted(() => {
   window.removeEventListener('keydown', handleGlobalShortcut);
   window.removeEventListener('capability-selected', handleCapabilitySelected);
   runsStore.disconnectAll();
+  requestLimits.reset();
+  inbox.reset();
   evaluationStore.stopPolling();
 });
 </script>

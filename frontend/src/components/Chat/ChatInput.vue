@@ -129,6 +129,7 @@
       </button>
     </div>
 
+    <RequestLimitNotice v-if="!chatStore.currentPendingHitl" action="question" />
     <div class="input-footer">
       <span>{{ footerNotice }}</span>
       <span><kbd>Enter</kbd> 发送 · <kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
@@ -140,6 +141,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useChatStore } from '@/stores/chat';
 import { useCapabilityStore } from '@/stores/capabilities';
+import RequestLimitNotice from '@/components/RequestLimitNotice.vue';
 import type { SandboxLanguage } from '@/types/capabilities';
 
 const chatStore = useChatStore();

@@ -2,10 +2,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import { readFileSync } from 'node:fs';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { useDocumentStore } from './documents';
+import { useRequestLimits } from './requestLimits';
 import api from '@/utils/api';
 import type { DeleteJob, UploadJob } from '@/types/document';
 
-vi.mock('@/utils/api', () => ({
+vi.mock('@/utils/api', async () => ({
+  ...(await vi.importActual<typeof import('@/utils/api')>('@/utils/api')),
   default: {
     get: vi.fn(),
     post: vi.fn(),
@@ -121,6 +123,80 @@ describe('document upload polling', () => {
     finish({ data: { documents: [{ filename: 'old.pdf' }] } });
     await old;
     expect(store.documents.map((row) => row.filename)).toEqual(['new.pdf']);
+  });
+
+  it('uses only upload response headers for upload requests and keeps the file after rejection', async () => {
+    const store = useDocumentStore();
+    const limits = useRequestLimits();
+    const resetAt = Math.floor(Date.now() / 1000) + 400;
+    const headers = {
+      'ratelimit-limit': '10',
+      'ratelimit-remaining': '0',
+      'ratelimit-reset': String(resetAt),
+      'retry-after': '400',
+    };
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 429, headers } });
+    store.selectedFile = new File(['sample'], 'manual.pdf');
+    await expect(store.uploadDocument()).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(store.selectedFile?.name).toBe('manual.pdf');
+    expect(limits.state.upload.window).toEqual({
+      limit: 10,
+      remaining: 0,
+      resetAt: resetAt * 1000,
+    });
+    expect(limits.state.question.window).toBeNull();
+    expect(store.isUploading).toBe(false);
+    expect(store.uploadPollTimer).toBeNull();
+    vi.advanceTimersByTime(400000);
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(limits.state.upload.window).toBeNull();
+  });
+
+  it('does not grant notification navigation based on a cached document under deletion', async () => {
+    const store = useDocumentStore();
+    store.documents = [
+      { document_id: 'deleted', filename: 'removed.pdf', chunk_count: 1, file_type: 'PDF' },
+    ];
+    store.setDeleteJob('removed.pdf', {
+      status: 'running',
+      message: 'deleting',
+      steps: [],
+      collapsed: false,
+    });
+    store.notificationTarget = {
+      documentId: 'deleted',
+      versionId: 'v1',
+      published: true,
+      available: null,
+    };
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { documents: [] } });
+    await store.loadDocuments();
+    expect(store.documents).toHaveLength(1);
+    expect(store.notificationTarget.available).toBe(false);
+  });
+
+  it('does not restore a document when an older label lookup returns after opening its notification', async () => {
+    const store = useDocumentStore();
+    const late = Promise.withResolvers<{
+      data: { documents: { document_id: string; filename: string }[] };
+    }>();
+    vi.mocked(api.get)
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ data: { documents: [] } });
+    const names = store.loadDocuments();
+    store.notificationTarget = {
+      documentId: 'doc-removed',
+      versionId: 'v1',
+      published: true,
+      available: null,
+    };
+    await store.loadDocuments();
+    late.resolve({
+      data: { documents: [{ document_id: 'doc-removed', filename: 'removed.pdf' }] },
+    });
+    await names;
+    expect(store.notificationTarget.available).toBe(false);
+    expect(store.documents).toEqual([]);
   });
 
   it('does not stop upload polling when the settings view unmounts', () => {

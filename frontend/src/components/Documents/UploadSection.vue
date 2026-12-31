@@ -8,6 +8,7 @@
       </div>
     </div>
 
+    <RequestLimitNotice action="upload" />
     <input
       ref="fileInputRef"
       type="file"
@@ -119,6 +120,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useDocumentStore } from '@/stores/documents';
+import RequestLimitNotice from '@/components/RequestLimitNotice.vue';
+import { refusedBeforeCreate } from '@/stores/requestLimits';
+import { getPublicError } from '@/utils/api';
 import type { UploadStep } from '@/types/document';
 
 const documentStore = useDocumentStore();
@@ -153,8 +157,9 @@ const onFileDrop = (event: DragEvent) => {
 const onUpload = async () => {
   try {
     await documentStore.uploadDocument();
-  } catch (error: any) {
-    alert('上传文档失败：' + error.message);
+  } catch (error) {
+    const failure = getPublicError(error);
+    if (!refusedBeforeCreate(failure)) alert('上传文档失败：' + failure.message);
   }
 };
 
