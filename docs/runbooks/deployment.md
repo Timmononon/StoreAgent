@@ -72,8 +72,11 @@ DSN 中包含 `@:/#%` 等保留字符时必须 percent-encode。不要把真实 
 
 ### 1. 校验并启动基础依赖
 
+MinIO 旧镜像无法在干净环境下拉取。本地和生产 Compose 统一使用 [Dockerfile](../../docker/minio/Dockerfile)，保留服务端 `RELEASE.2024-05-28T17-19-04Z`、客户端 `RELEASE.2024-05-09T17-04-24Z` 和原有数据卷。准备发行目录时一并带上 `docker/minio/`。使用支持 BuildKit 的 Docker Compose。首次构建需要下载固定摘要的基础镜像、两个带校验值的源码包及 Go 依赖，在维护窗口前先执行构建。若下载或校验失败，检查构建机网络、磁盘和上游归档，保留旧服务及备份，不要删除卷。
+
 ```bash
-docker compose -f docker-compose.prod.yml config
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml build minio
 docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps
 ```

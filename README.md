@@ -39,6 +39,8 @@ cp .env.example .env
 
 ### 2. 安装与初始化
 
+首次启动时，Compose 会用 BuildKit 从固定版本的上游源码构建 MinIO 和健康检查客户端。请允许构建环境访问 GitHub、Go 模块源和 Docker 镜像源。已有数据卷及端口保持不变。详见[存储启动说明](docs/runbooks/deployment.md#1-校验并启动基础依赖)。
+
 ```bash
 docker compose -f docker-compose.yml -f compose.identity.yml up -d
 uv sync --frozen

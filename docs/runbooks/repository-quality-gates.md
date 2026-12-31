@@ -223,7 +223,7 @@ MINIO_ROOT_PASSWORD
 不要把这些值写入仓库、命令历史、支持包或 CI 日志。Compose 在任一变量缺失时会在
 解析阶段失败，避免带默认口令启动生产 Adapter。
 
-固定 MinIO 镜像不包含 `curl`，健康检查必须使用镜像内置的 `mc ready local`。Milvus
+MinIO 和客户端由 [BuildKit 按固定源码构建](../../docker/minio/Dockerfile)，健康检查使用镜像内置的 `mc ready local`。Milvus
 读取对象存储凭据的变量名是 `MINIO_ACCESS_KEY_ID` 与 `MINIO_SECRET_ACCESS_KEY`；Compose
 把上面的 Root 凭据显式映射到这两个变量，禁止依赖 Milvus 的默认 `minioadmin`。
 
