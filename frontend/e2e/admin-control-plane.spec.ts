@@ -462,16 +462,16 @@ test('imports a Dataset, runs automated evaluation, and inspects Report plus Cas
   await expect(importDialog.getByText('rag_quality_eval_v1', { exact: true })).toBeVisible();
   await importDialog.getByRole('button', { name: '导入 Dataset' }).click();
 
-  expect(datasetCreateRequest).toMatchObject({
-    dataset: { schema_version: 1, name: 'rag_quality_eval_v1' },
-  });
   await expect(page.getByLabel('Evaluation Dataset', { exact: true })).toHaveValue(
     datasetRecord.id
   );
+  expect(datasetCreateRequest).toMatchObject({
+    dataset: { schema_version: 1, name: 'rag_quality_eval_v1' },
+  });
   await page.getByRole('button', { name: '启动 Evaluation Job' }).click();
 
-  expect(jobCreateRequest).toEqual({ dataset_id: datasetRecord.id, baseline_job_id: null });
   await expect(page.getByText('评估通过')).toBeVisible({ timeout: 8_000 });
+  expect(jobCreateRequest).toEqual({ dataset_id: datasetRecord.id, baseline_job_id: null });
   const metricGrid = page.locator('.metric-grid');
   await expect(metricGrid.getByText('Answer correctness', { exact: true })).toBeVisible();
   await expect(metricGrid.getByText('96%', { exact: true })).toBeVisible();
