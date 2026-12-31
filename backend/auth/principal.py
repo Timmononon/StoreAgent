@@ -10,6 +10,7 @@ import httpx
 import jwt
 
 from backend.core.errors import AppError, ErrorCode
+from backend.rate_limits.contracts import AccountLimits
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +18,7 @@ class Principal:
     id: int
     username: str
     role: str
+    limits: AccountLimits = AccountLimits()
 
 
 def _signing_key() -> str:
@@ -26,7 +28,9 @@ def _signing_key() -> str:
     return key
 
 
-def _principal(subject: dict[str, Any]) -> Principal:
+def _principal(
+    subject: dict[str, Any], limits: AccountLimits = AccountLimits()
+) -> Principal:
     uid, name, role = subject.get("id"), subject.get("username"), subject.get("role")
     if (
         type(uid) is not int
@@ -36,7 +40,7 @@ def _principal(subject: dict[str, Any]) -> Principal:
         or role not in ("user", "admin")
     ):
         raise ValueError("Invalid account identity")
-    return Principal(uid, name, role)
+    return Principal(uid, name, role, limits)
 
 
 def verify_delegation(token: str) -> Principal:
@@ -51,8 +55,17 @@ def verify_delegation(token: str) -> Principal:
         )
         if claims["exp"] - claims["iat"] > 35:
             raise ValueError("Delegation lifetime exceeded")
+        # An absent override inherits the route policy. A present claim must be
+        # an integer, including when the signed payload contains explicit null.
+        for name in ("run_requests_per_minute", "uploads_per_hour"):
+            if name in claims and type(claims[name]) is not int:
+                raise ValueError("Invalid account limit")
         return _principal(
-            {"id": claims["uid"], "username": claims["sub"], "role": claims["role"]}
+            {"id": claims["uid"], "username": claims["sub"], "role": claims["role"]},
+            AccountLimits(
+                run_requests_per_minute=claims.get("run_requests_per_minute"),
+                uploads_per_hour=claims.get("uploads_per_hour"),
+            ),
         )
     except (jwt.InvalidTokenError, ValueError, TypeError) as exc:
         raise AppError(
@@ -60,9 +73,10 @@ def verify_delegation(token: str) -> Principal:
         ) from exc
 
 
-def resolve_access_token_subject(token: str) -> str | None:
+def resolve_access_token_subject(token: str) -> tuple[str, AccountLimits] | None:
     try:
-        return str(verify_delegation(token).id)
+        principal = verify_delegation(token)
+        return str(principal.id), principal.limits
     except AppError:
         return None
 

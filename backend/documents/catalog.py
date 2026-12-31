@@ -30,6 +30,7 @@ from backend.db.models import (
     WorkerHeartbeat,
     utcnow,
 )
+from backend.events.platform import PlatformEventWriter
 from backend.infra.database import SessionLocal
 
 
@@ -419,8 +420,14 @@ def _lease_clock(db: Session, override: datetime | None) -> datetime:
 class DocumentCatalog:
     """文档目录、候选构建与原子发布的唯一持久化 Interface。"""
 
-    def __init__(self, session_factory: SessionFactory = SessionLocal) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory = SessionLocal,
+        *,
+        platform_events: PlatformEventWriter | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._platform_events = platform_events or PlatformEventWriter()
 
     @staticmethod
     def _knowledge_base_record(row: KnowledgeBase) -> KnowledgeBaseRecord:
@@ -1604,6 +1611,9 @@ class DocumentCatalog:
                 job.next_retry_at = None
                 job.finished_at = now
                 job.updated_at = now
+                self._platform_events.document(
+                    db, document, version.id, "document.published", now
+                )
                 self._bump_revision(knowledge_base, now)
                 db.flush()
                 db.expire(document)
@@ -1662,57 +1672,9 @@ class DocumentCatalog:
         job.next_retry_at = None
         job.finished_at = now
         job.updated_at = now
-        active_candidate = (
-            document.pending_version_id == version.id
-            and document.publication_fence == publication_fence
+        return self._finish_failed_candidate(
+            db, job, document, version, knowledge_base, now
         )
-        if active_candidate:
-            version.status = DocumentVersionStatus.FAILED
-            version.error_code = error_code
-            version.error_detail_redacted = error_detail_redacted
-            version.cleanup_after = now
-            version.index_cleaned_at = None
-            version.cleanup_error_code = None
-            version.updated_at = now
-            result = db.execute(
-                update(Document)
-                .where(
-                    Document.id == document.id,
-                    Document.pending_version_id == version.id,
-                    Document.publication_fence == publication_fence,
-                )
-                .values(
-                    pending_version_id=None,
-                    status=("ready" if document.current_version_id else "failed"),
-                    updated_at=now,
-                )
-                .execution_options(synchronize_session=False)
-            )
-            if result.rowcount != 1:
-                raise AppError(
-                    ErrorCode.CONFLICT,
-                    "dead-letter 清除 pending_version CAS 冲突",
-                    status_code=409,
-                    retryable=True,
-                )
-            db.expire(document)
-        elif version.status != DocumentVersionStatus.SUPERSEDED:
-            version.status = DocumentVersionStatus.FAILED
-            version.error_code = error_code
-            version.error_detail_redacted = error_detail_redacted
-            version.cleanup_after = now
-            version.index_cleaned_at = None
-            version.cleanup_error_code = None
-            version.updated_at = now
-        self._ensure_cleanup_job(
-            db,
-            version,
-            next_retry_at=now,
-            max_attempts=job.max_attempts,
-        )
-        self._bump_revision(knowledge_base, now)
-        db.flush()
-        return self._job_record(job, document=document)
 
     def _fail_locked(
         self,
@@ -1761,18 +1723,34 @@ class DocumentCatalog:
         job.lease_expires_at = None
         job.finished_at = clock
         job.updated_at = clock
+        return self._finish_failed_candidate(
+            db, job, document, version, knowledge_base, clock
+        )
+
+    def _finish_failed_candidate(
+        self,
+        db: Session,
+        job: IndexJob,
+        document: Document,
+        version: DocumentVersion,
+        knowledge_base: KnowledgeBase,
+        now: datetime,
+    ) -> IndexJobRecord:
+        """Only a fenced transition clearing the active candidate can notify its owner."""
+        publication_fence = job.publication_fence
         active_candidate = (
             document.pending_version_id == version.id
             and document.publication_fence == publication_fence
         )
-        if active_candidate:
+        if active_candidate or version.status != DocumentVersionStatus.SUPERSEDED:
             version.status = DocumentVersionStatus.FAILED
-            version.error_code = error_code
-            version.error_detail_redacted = error_detail_redacted
-            version.cleanup_after = clock
+            version.error_code = job.error_code
+            version.error_detail_redacted = job.error_detail_redacted
+            version.cleanup_after = now
             version.index_cleaned_at = None
             version.cleanup_error_code = None
-            version.updated_at = clock
+            version.updated_at = now
+        if active_candidate:
             result = db.execute(
                 update(Document)
                 .where(
@@ -1783,7 +1761,7 @@ class DocumentCatalog:
                 .values(
                     pending_version_id=None,
                     status=("ready" if document.current_version_id else "failed"),
-                    updated_at=clock,
+                    updated_at=now,
                 )
                 .execution_options(synchronize_session=False)
             )
@@ -1794,22 +1772,17 @@ class DocumentCatalog:
                     status_code=409,
                     retryable=True,
                 )
+            self._platform_events.document(
+                db, document, version.id, "document.failed", now
+            )
             db.expire(document)
-        elif version.status != DocumentVersionStatus.SUPERSEDED:
-            version.status = DocumentVersionStatus.FAILED
-            version.error_code = error_code
-            version.error_detail_redacted = error_detail_redacted
-            version.cleanup_after = clock
-            version.index_cleaned_at = None
-            version.cleanup_error_code = None
-            version.updated_at = clock
         self._ensure_cleanup_job(
             db,
             version,
-            next_retry_at=clock,
+            next_retry_at=now,
             max_attempts=job.max_attempts,
         )
-        self._bump_revision(knowledge_base, clock)
+        self._bump_revision(knowledge_base, now)
         db.flush()
         return self._job_record(job, document=document)
 
@@ -1947,14 +1920,33 @@ class DocumentCatalog:
                         status_code=409,
                     )
                 now = clock
-                job.status = next_status
-                if step is not None:
-                    job.current_step = step
                 if progress is not None:
                     job.progress = progress
                 if increment_attempts:
                     job.attempts += 1
                 job.step_state_json = {**(job.step_state_json or {}), **patch}
+                if next_status == IndexJobStatus.DEAD_LETTER:
+                    return self._dead_letter_locked(
+                        db,
+                        job=job,
+                        version=version,
+                        document=document,
+                        knowledge_base=knowledge_base,
+                        publication_fence=publication_fence,
+                        error_code=_required_text(
+                            str(patch.get("error_code", "INDEX_DEAD_LETTER")),
+                            "error_code",
+                            64,
+                        ),
+                        error_detail_redacted=str(
+                            patch.get("error_detail_redacted", "")
+                        )[:2000]
+                        or None,
+                        now=now,
+                    )
+                job.status = next_status
+                if step is not None:
+                    job.current_step = step
                 job.updated_at = now
                 if next_status == IndexJobStatus.RUNNING:
                     version.status = (
@@ -1963,32 +1955,14 @@ class DocumentCatalog:
                         else DocumentVersionStatus.INDEXING
                     )
                     version.updated_at = now
-                elif next_status in {
-                    IndexJobStatus.CANCELLED,
-                    IndexJobStatus.DEAD_LETTER,
-                }:
-                    if next_status == IndexJobStatus.CANCELLED:
-                        self._supersede_version(
-                            db,
-                            version,
-                            now=now,
-                            cleanup_after=now,
-                            cancel_job=False,
-                        )
-                    else:
-                        version.status = DocumentVersionStatus.FAILED
-                        version.error_code = _required_text(
-                            str(patch.get("error_code", "INDEX_DEAD_LETTER")),
-                            "error_code",
-                            64,
-                        )
-                        version.error_detail_redacted = (
-                            str(patch.get("error_detail_redacted", ""))[:2000] or None
-                        )
-                        version.cleanup_after = now
-                        version.index_cleaned_at = None
-                        version.cleanup_error_code = None
-                        version.updated_at = now
+                elif next_status == IndexJobStatus.CANCELLED:
+                    self._supersede_version(
+                        db,
+                        version,
+                        now=now,
+                        cleanup_after=now,
+                        cancel_job=False,
+                    )
                     result = db.execute(
                         update(Document)
                         .where(
@@ -2011,13 +1985,6 @@ class DocumentCatalog:
                             "终态任务清除 pending_version CAS 冲突",
                             status_code=409,
                             retryable=True,
-                        )
-                    if next_status == IndexJobStatus.DEAD_LETTER:
-                        self._ensure_cleanup_job(
-                            db,
-                            version,
-                            next_retry_at=now,
-                            max_attempts=job.max_attempts,
                         )
                     job.finished_at = now
                     job.owner_worker_id = None

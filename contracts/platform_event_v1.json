@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://supermew.local/contracts/platform_event_v1.json",
+  "title": "StoreAgent platform event v1",
+  "description": "Minimal projection from a committed Document Version or terminal Run. Delivered at least once.",
+  "type": "object",
+  "additionalProperties": false,
+  "$defs": {
+    "resource_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "type",
+    "tenant_id",
+    "account_id",
+    "occurred_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^evt_[0-9a-f]{32}$"
+    },
+    "type": {
+      "enum": [
+        "document.published",
+        "document.failed",
+        "run.finalized"
+      ]
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.:-]{0,63}$"
+    },
+    "account_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "document_id": {
+      "$ref": "#/$defs/resource_id"
+    },
+    "version_id": {
+      "$ref": "#/$defs/resource_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/resource_id"
+    },
+    "status": {
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "type": {
+        "const": "run.finalized"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "run_id",
+      "status"
+    ],
+    "properties": {
+      "document_id": false,
+      "version_id": false
+    }
+  },
+  "else": {
+    "required": [
+      "document_id",
+      "version_id"
+    ],
+    "properties": {
+      "run_id": false,
+      "status": false
+    }
+  }
+}

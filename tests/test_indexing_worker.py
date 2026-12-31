@@ -19,6 +19,7 @@ from backend.db.models import (
     DocumentVersion,
     IndexJob,
     IndexManifest,
+    TransactionOutbox,
     User,
     utcnow,
 )
@@ -41,6 +42,7 @@ from backend.documents.worker import (
     IndexingWorkerConfig,
     default_indexing_worker_id,
 )
+from backend.events.platform import PlatformEventWriter
 
 
 def _digest(value: str) -> str:
@@ -339,6 +341,9 @@ def test_reclaimed_job_rejects_every_stale_execution_write(catalog_env):
 
 
 def test_retry_wait_is_not_claimable_early_and_exhaustion_dead_letters(catalog_env):
+    catalog_env.catalog = DocumentCatalog(
+        catalog_env.Session, platform_events=PlatformEventWriter(enabled=True)
+    )
     current = _reserve(catalog_env, "version-one")
     _publish(catalog_env, current)
     candidate = _reserve(catalog_env, "version-two", max_attempts=2)
@@ -359,6 +364,11 @@ def test_retry_wait_is_not_claimable_early_and_exhaustion_dead_letters(catalog_e
     )
 
     assert retry.status == IndexJobStatus.RETRY_WAIT
+    with catalog_env.Session() as db:
+        assert (
+            db.query(TransactionOutbox).one().payload_json["type"]
+            == "document.published"
+        )
     assert retry.owner_worker_id is None
     assert retry.next_retry_at == retry_at
     assert (
@@ -385,6 +395,14 @@ def test_retry_wait_is_not_claimable_early_and_exhaustion_dead_letters(catalog_e
 
     assert second.job.attempts == 2
     assert exhausted.status == IndexJobStatus.DEAD_LETTER
+    with catalog_env.Session() as db:
+        assert [
+            (row.payload_json["type"], row.payload_json["version_id"])
+            for row in db.query(TransactionOutbox).order_by(TransactionOutbox.id)
+        ] == [
+            ("document.published", current.version.id),
+            ("document.failed", candidate.version.id),
+        ]
     assert exhausted.owner_worker_id is None
     visible = catalog_env.catalog.get_current(
         tenant_id="tenant-a",

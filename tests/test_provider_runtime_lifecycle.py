@@ -220,6 +220,9 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("cancellation.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(
+                enabled=True, publisher_url=lambda: "fixture"
+            ),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,
@@ -270,6 +273,9 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(app_module, "run_agent_executor", Executor()),
             patch.object(app_module, "default_publisher", Publisher()),
+            patch.object(
+                app_module, "PlatformPublisher", return_value=Publisher()
+            ) as platform,
             patch.object(app_module, "cancellation_registry", Cancellation()),
         ):
             app = app_module.create_app()
@@ -300,6 +306,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     events.index("runs.start"),
                 )
 
+        platform.assert_called_once()
         self.assertLess(events.index("runs.close"), events.index("sandbox.clear"))
         self.assertLess(events.index("sandbox.clear"), events.index("sandbox.close"))
         self.assertLess(events.index("sandbox.close"), events.index("web.clear"))
@@ -340,6 +347,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("sandbox.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(enabled=False),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,
@@ -412,6 +420,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("provider.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(enabled=False),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,
@@ -468,6 +477,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("provider.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(enabled=False),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,
@@ -534,6 +544,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("sandbox.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(enabled=False),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,
@@ -630,6 +641,7 @@ class AppProviderLifecycleTests(unittest.IsolatedAsyncioTestCase):
                 events.append("cancellation.close")
 
         settings = SimpleNamespace(
+            platform_events=SimpleNamespace(enabled=False),
             security=SimpleNamespace(
                 cors_origins=["http://localhost:5173"],
                 cors_allow_credentials=True,

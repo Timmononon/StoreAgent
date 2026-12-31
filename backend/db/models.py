@@ -1153,12 +1153,25 @@ class ParentChunk(Base):
 
 class TransactionOutbox(Base):
     __tablename__ = "transaction_outbox"
+    __table_args__ = (
+        Index(
+            "ix_transaction_outbox_due",
+            "topic",
+            "next_attempt_at",
+            "id",
+            postgresql_where=text(
+                "published_at IS NULL AND next_attempt_at IS NOT NULL"
+            ),
+            sqlite_where=text("published_at IS NULL AND next_attempt_at IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     topic: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     aggregate_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     payload_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, nullable=False

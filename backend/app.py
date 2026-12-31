@@ -17,6 +17,8 @@ from backend.capabilities.control_service import capability_control_service
 from backend.core.errors import install_exception_handlers
 from backend.core.settings import get_settings
 from backend.events.outbox import default_publisher
+from backend.events.platform_outbox import PlatformOutbox, PlatformPublisher
+from backend.events.platform_wire import RabbitTransport
 from backend.infra.database import init_db
 from backend.model_control import model_control_service
 from backend.providers.runtime import provider_runtime
@@ -47,9 +49,17 @@ def create_app() -> FastAPI:
         executor_start_attempted = False
         stop_event: asyncio.Event | None = None
         publisher_task: asyncio.Task | None = None
+        platform_task: asyncio.Task | None = None
         cancellation_task: asyncio.Task | None = None
         try:
             settings.validate_startup()
+            platform_publisher = None
+            if settings.platform_events.enabled:
+                platform_publisher = await asyncio.to_thread(
+                    PlatformPublisher,
+                    RabbitTransport(settings.platform_events.publisher_url()),
+                    PlatformOutbox(),
+                )
             await asyncio.to_thread(init_db)
             await asyncio.to_thread(model_control_service.ensure_environment_defaults)
             await asyncio.to_thread(capability_control_service.ensure_defaults)
@@ -72,6 +82,10 @@ def create_app() -> FastAPI:
             await run_agent_executor.start()
             stop_event = asyncio.Event()
             publisher_task = asyncio.create_task(default_publisher.run(stop_event))
+            if platform_publisher is not None:
+                platform_task = asyncio.create_task(
+                    platform_publisher.run(stop_event), name="platform-event-publisher"
+                )
             cancellation_task = asyncio.create_task(
                 cancellation_registry.listen(stop_event)
             )
@@ -86,16 +100,23 @@ def create_app() -> FastAPI:
             if stop_event is not None:
                 stop_event.set()
             background_tasks = [
-                task for task in (publisher_task, cancellation_task) if task is not None
+                task
+                for task in (publisher_task, platform_task, cancellation_task)
+                if task is not None
             ]
             if background_tasks:
                 try:
-                    await asyncio.wait_for(
+                    outcomes = await asyncio.wait_for(
                         asyncio.gather(
                             *background_tasks,
                             return_exceptions=True,
                         ),
                         timeout=3,
+                    )
+                    cleanup_errors.extend(
+                        outcome
+                        for outcome in outcomes
+                        if isinstance(outcome, BaseException)
                     )
                 except BaseException as exc:
                     cleanup_errors.append(exc)
@@ -171,6 +192,10 @@ def create_app() -> FastAPI:
             "X-Request-ID",
             "X-Run-ID",
             "X-Thread-Version",
+            "RateLimit-Limit",
+            "RateLimit-Remaining",
+            "RateLimit-Reset",
+            "Retry-After",
         ],
     )
 

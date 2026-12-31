@@ -1554,7 +1554,7 @@
     "profile_fingerprint": "3c28851ecfd9c4c3a67b33cb442deea05ae8e513599d77214a5d9907ba392291",
     "profile_id": "offline-smoke-v1",
     "provenance": "contract_smoke",
-    "rag_source_fingerprint": "435da572d633ed223015c1d6550727bc1504daa4d140c3aafc9f7217e0ab09d9",
+    "rag_source_fingerprint": "0ef4b333441035ea8d11d650b2a83f711251ef3740e13fc76799774b5378bab4",
     "source_mismatch_override": false
   },
   "metrics": {

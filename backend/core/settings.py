@@ -445,6 +445,31 @@ class RateLimitSettings(_EnvSettings):
     )
 
 
+class PlatformEventSettings(_EnvSettings):
+    enabled: bool = Field(default=False, validation_alias="PLATFORM_EVENTS_ENABLED")
+    amqp_url: SecretStr = Field(
+        default=SecretStr(""), validation_alias="PLATFORM_AMQP_URL"
+    )
+
+    def publisher_url(self) -> str:
+        """Only the API process publishes. Workers never need RabbitMQ credentials."""
+        value = self.amqp_url.get_secret_value().strip()
+        try:
+            parsed = urlsplit(value)
+            if (
+                parsed.scheme in {"amqp", "amqps"}
+                and parsed.hostname
+                and parsed.username
+                and parsed.password
+                and not parsed.fragment
+                and parsed.port != 0
+            ):
+                return value
+        except ValueError:
+            pass
+        raise ValueError("PLATFORM_AMQP_URL requires a valid authenticated AMQP URL")
+
+
 class StorageSettings(_EnvSettings):
     database_url: SecretStr = Field(
         default=SecretStr(
@@ -1139,6 +1164,9 @@ class AppSettings(BaseModel):
     rate_limits: RateLimitSettings = Field(
         default_factory=lambda: RateLimitSettings(_env_file=None)
     )
+    platform_events: PlatformEventSettings = Field(
+        default_factory=lambda: PlatformEventSettings(_env_file=None)
+    )
     storage: StorageSettings
     worker: WorkerSettings
     observability: ObservabilitySettings
@@ -1437,6 +1465,7 @@ class AppSettings(BaseModel):
         payload["security"]["jwt_secret_key"] = "***"
         payload["security"]["admin_invite_code"] = "***"
         payload["rate_limits"]["identity_hmac_key"] = "***"
+        payload["platform_events"]["amqp_url"] = "***"
         payload["storage"]["database_url"] = _redact_url(
             self.storage.database_url.get_secret_value()
         )
@@ -1472,6 +1501,7 @@ def get_settings() -> AppSettings:
         agent=AgentSettings(),
         security=SecuritySettings(),
         rate_limits=RateLimitSettings(),
+        platform_events=PlatformEventSettings(),
         storage=StorageSettings(),
         worker=WorkerSettings(),
         observability=ObservabilitySettings(),

@@ -87,6 +87,26 @@ class RateLimitPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class AccountLimits:
+    """Limits signed by the identity service. Window lengths remain server-owned."""
+
+    run_requests_per_minute: int | None = None
+    uploads_per_hour: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.run_requests_per_minute is not None:
+            _positive_int(
+                self.run_requests_per_minute,
+                field_name="run_requests_per_minute",
+                maximum=600,
+            )
+        if self.uploads_per_hour is not None:
+            _positive_int(
+                self.uploads_per_hour, field_name="uploads_per_hour", maximum=1000
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class RateLimitCheck:
     """Public check input; repr deliberately redacts the client identity."""
 
@@ -94,6 +114,7 @@ class RateLimitCheck:
     path: str
     client_identity: str = field(repr=False)
     cost: int = 1
+    account_limits: AccountLimits = AccountLimits()
 
     def __post_init__(self) -> None:
         if not isinstance(self.method, str):
@@ -207,6 +228,7 @@ class RateLimitPolicyMatcher(Protocol):
 
 
 __all__ = [
+    "AccountLimits",
     "RateLimitAdapter",
     "RateLimitCheck",
     "RateLimitDecision",

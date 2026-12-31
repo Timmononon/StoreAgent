@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import Protocol, cast
 
 import redis.asyncio as redis_async
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 
 from backend.rate_limits.contracts import (
     RateLimitPolicy,
@@ -167,6 +169,8 @@ class RedisRateLimitAdapter:
                 decode_responses=True,
                 socket_connect_timeout=1,
                 socket_timeout=2,
+                # A timeout after EVAL may already have charged the request.
+                retry=Retry(NoBackoff(), 0),
             )
             self._client: RedisEvalClient = cast(RedisEvalClient, redis_client)
             self._close_client = True if close_client is None else close_client

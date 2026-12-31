@@ -42,6 +42,8 @@ dependencies = [
     "beautifulsoup4>=4.12.0",
     "pyyaml>=6.0",
     "sqlglot==30.12.0",
+    "aio-pika>=9.5.5,<10",
+    "pamqp>=3.3,<4",
 ]
 
 [dependency-groups]
@@ -116,6 +118,9 @@ files = [
     "backend/auth",
     "backend/core/errors.py",
     "backend/events/contracts.py",
+    "backend/events/platform.py",
+    "backend/events/platform_outbox.py",
+    "backend/events/platform_wire.py",
     "backend/events/generated",
     "backend/guardrails",
     "backend/infra/auth.py",

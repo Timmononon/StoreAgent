@@ -7,10 +7,11 @@ from collections.abc import Awaitable
 from starlette.types import Message, Receive, Scope, Send
 
 from backend.rate_limits.contracts import (
+    AccountLimits,
+    RateLimitCheck,
     RateLimitDecision,
     RateLimitUnavailable,
 )
-from backend.rate_limits.contracts import RateLimitCheck
 from backend.rate_limits.http import RateLimitMiddleware
 
 
@@ -151,7 +152,7 @@ class RateLimitHttpIdentityTests(unittest.IsolatedAsyncioTestCase):
         middleware = RateLimitMiddleware(
             app,
             limiter=limiter,
-            bearer_subject_resolver=lambda _token: "alice",
+            bearer_subject_resolver=lambda _token: ("alice", AccountLimits()),
         )
         bearer = b"authorization", b"Bearer access-secret"
         cookie = b"cookie", b"other=x; supermew_refresh=refresh-secret"
@@ -174,8 +175,8 @@ class RateLimitHttpIdentityTests(unittest.IsolatedAsyncioTestCase):
     async def test_rotated_credentials_keep_the_same_stable_quota_identity(self):
         limiter = StubLimiter()
         subjects = {
-            "access-before-refresh": "alice",
-            "access-after-refresh": "alice",
+            "access-before-refresh": ("alice", AccountLimits()),
+            "access-after-refresh": ("alice", AccountLimits()),
         }
         middleware = RateLimitMiddleware(
             BodyReadingApp(),

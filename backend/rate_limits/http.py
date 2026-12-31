@@ -16,6 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.core.errors import ErrorCode, PublicError, error_payload
 from backend.rate_limits.contracts import (
+    AccountLimits,
     RateLimitCheck,
     RateLimitDecision,
     RateLimitUnavailable,
@@ -59,7 +60,7 @@ class HttpRateLimiter(Protocol):
     def check(self, check: RateLimitCheck) -> Awaitable[RateLimitDecision]: ...
 
 
-BearerSubjectResolver = Callable[[str], str | None]
+BearerSubjectResolver = Callable[[str], tuple[str, AccountLimits] | None]
 
 
 def _normalized_path(scope: Scope) -> str:
@@ -128,8 +129,8 @@ def _client_identity(
     path: str,
     headers: Headers,
     bearer_subject_resolver: BearerSubjectResolver | None,
-) -> str:
-    host_identity = f"host:{_client_host(scope)}"
+) -> tuple[str, AccountLimits]:
+    host_identity = f"host:{_client_host(scope)}", AccountLimits()
     route_path = path.rstrip("/") or "/"
     if route_path in _HOST_ONLY_PATHS:
         # Opaque refresh credentials rotate on every successful refresh, so
@@ -138,11 +139,13 @@ def _client_identity(
     bearer = _bearer_token(headers)
     if bearer is None or bearer_subject_resolver is None:
         return host_identity
-    try:
-        subject = _bounded_subject(bearer_subject_resolver(bearer))
-    except Exception:
-        subject = None
-    return f"subject:{subject}" if subject is not None else host_identity
+    resolved = bearer_subject_resolver(bearer)
+    if resolved is None:
+        return host_identity
+    subject, limits = resolved
+    if _bounded_subject(subject) is None:
+        return host_identity
+    return f"subject:{subject}", limits
 
 
 def _rate_limit_headers(decision: RateLimitDecision) -> list[tuple[bytes, bytes]]:
@@ -286,7 +289,7 @@ class RateLimitMiddleware:
             return
 
         headers = Headers(scope=scope)
-        identity = _client_identity(
+        identity, limits = _client_identity(
             scope,
             path=path,
             headers=headers,
@@ -297,6 +300,7 @@ class RateLimitMiddleware:
                 method=method,
                 path=path,
                 client_identity=identity,
+                account_limits=limits,
             )
         except (TypeError, ValueError):
             response = _invalid_request_response(scope, path=path)
