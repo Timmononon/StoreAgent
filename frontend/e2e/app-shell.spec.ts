@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './fixtures';
 
 async function mockCapabilityCatalog(page: Page, role: 'user' | 'admin' = 'user') {
   const isAdmin = role === 'admin';

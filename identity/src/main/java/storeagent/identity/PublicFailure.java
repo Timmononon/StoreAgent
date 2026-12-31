@@ -49,6 +49,7 @@ class PublicErrors {
             .cacheControl(org.springframework.http.CacheControl.noStore());
     if (error.status == 401) response.header("WWW-Authenticate", "Bearer");
     if (error instanceof Throttled t) response.header("Retry-After", Long.toString(t.retry));
+    if (error instanceof CapacityExceeded) response.header("Retry-After", "2");
     return response.body(error.body());
   }
 

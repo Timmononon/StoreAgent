@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import math
 import re
+from dataclasses import replace
 
 from backend.rate_limits.contracts import (
     RateLimitAdapter,
@@ -14,7 +15,11 @@ from backend.rate_limits.contracts import (
     RateLimitPolicyMatcher,
     RateLimitUnavailable,
 )
-from backend.rate_limits.policy import DEFAULT_ROUTE_POLICY_MATCHER
+from backend.rate_limits.policy import (
+    DEFAULT_ROUTE_POLICY_MATCHER,
+    DOCUMENT_UPLOAD_POLICY,
+    THREAD_RUN_POLICY,
+)
 
 
 _KEY_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
@@ -67,6 +72,19 @@ class RateLimiter:
         if not isinstance(check, RateLimitCheck):
             raise TypeError("check must be a RateLimitCheck")
         policy = self._matcher.match(method=check.method, path=check.path)
+        # Keep both the key and the window stable across policy edits, JWT
+        # rotation and changes between streamed and ordinary Run creation.
+        overrides = check.account_limits
+        if (
+            policy.id == THREAD_RUN_POLICY.id
+            and overrides.run_requests_per_minute is not None
+        ):
+            policy = replace(policy, limit=overrides.run_requests_per_minute)
+        elif (
+            policy.id == DOCUMENT_UPLOAD_POLICY.id
+            and overrides.uploads_per_hour is not None
+        ):
+            policy = replace(policy, limit=overrides.uploads_per_hour)
         snapshot = await self._adapter.consume(
             key=self._storage_key(
                 policy_id=policy.id,

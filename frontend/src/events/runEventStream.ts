@@ -94,6 +94,7 @@ export interface CreateRunEventStreamOptions {
   request: RunCreateRequest;
   token: string;
   signal?: AbortSignal;
+  onCreateHeaders?: (headers: Headers) => void;
   onEvent: (event: RuntimeRunEvent) => void;
   onOpen?: (lastSequence: number) => void;
   onReconnect?: (attempt: number, lastSequence: number, error: PublicRequestError) => void;
@@ -186,16 +187,21 @@ async function connectKnownRunEventStream(
       }
 
       reconnectAttempt = 0;
-      options.onOpen?.(lastSequence);
       const reader = response.body.getReader();
       activeReader = reader;
+      options.signal?.throwIfAborted();
+      options.onOpen?.(lastSequence);
       const textDecoder = new TextDecoder();
       const frameDecoder = new SseFrameDecoder();
-      while (!options.signal?.aborted) {
+      while (true) {
+        options.signal?.throwIfAborted();
         const { done, value } = await reader.read();
+        // An already buffered frame can resolve read() after the observer was detached.
+        options.signal?.throwIfAborted();
         if (done) break;
         const events = frameDecoder.push(textDecoder.decode(value, { stream: true }));
         for (const event of events) {
+          options.signal?.throwIfAborted();
           if (event.run_id !== options.runId || event.thread_id !== options.threadId) {
             throw protocolError();
           }
@@ -261,6 +267,7 @@ export async function createRunEventStream(
   if (!response.ok) {
     throw await getPublicErrorFromResponse(response);
   }
+  options.onCreateHeaders?.(response.headers);
   if (!response.body) {
     throw getPublicError(new TypeError('event stream response has no body'));
   }

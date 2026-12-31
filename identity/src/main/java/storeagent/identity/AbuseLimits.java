@@ -38,7 +38,7 @@ return 0
     this.prefix = prefix;
   }
 
-  private void check(String policy, String identity, int limit, int window, int cost) {
+  final void check(String policy, String identity, int limit, int window, int cost) {
     try {
       Mac m = Mac.getInstance("HmacSHA256");
       m.init(new SecretKeySpec(key, "HmacSHA256"));
@@ -61,14 +61,18 @@ return 0
   }
 
   void source(HttpServletRequest req) {
-    String path = req.getRequestURI();
+    String path =
+        org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(req);
     int limit = 120, window = 60;
     if (path.equals("/auth/register")) {
       limit = 5;
       window = 3600;
     }
     if (path.equals("/auth/login")) limit = 10;
-    String policy = path.startsWith("/v1/admin/users") ? "admin-users" : path;
+    String policy =
+        path.startsWith("/v1/admin/users")
+            ? "admin-users"
+            : path.startsWith("/v1/me/") ? "me" : path;
     check(policy, req.getRemoteAddr(), limit, window, 1);
   }
 

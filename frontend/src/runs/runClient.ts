@@ -31,9 +31,14 @@ function authorization(token: string) {
   };
 }
 
-async function publicRequest<T>(request: Promise<{ data: T }>): Promise<T> {
+async function publicRequest<T>(
+  request: Promise<{ data: T; headers?: unknown }>,
+  onResponse?: (headers: unknown) => void
+): Promise<T> {
   try {
-    return (await request).data;
+    const response = await request;
+    onResponse?.(response.headers);
+    return response.data;
   } catch (error) {
     throw getPublicError(error);
   }
@@ -42,14 +47,16 @@ async function publicRequest<T>(request: Promise<{ data: T }>): Promise<T> {
 export async function createRun(
   threadId: string,
   request: RunCreateRequest,
-  token: string
+  token: string,
+  onCreateHeaders?: (headers: unknown) => void
 ): Promise<RunCreateResponse> {
   const response = await publicRequest(
     api.post<RunCreateResponse>(
       `/v1/threads/${encodeURIComponent(requireThreadId(threadId))}/runs`,
       request,
       authorization(token)
-    )
+    ),
+    onCreateHeaders
   );
   // 响应身份也经过格式校验，防止畸形 Thread ID 流入后续状态与请求。
   requireThreadId(response.run.thread_id);

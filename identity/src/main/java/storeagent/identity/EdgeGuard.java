@@ -19,14 +19,25 @@ class EdgeGuard extends OncePerRequestFilter {
   private final ObjectMapper json;
   private final int directoryPort;
   private final String directoryKey;
+  private final String metricsKey;
   private final Set<String> origins;
 
-  EdgeGuard(Sessions s, AbuseLimits l, ObjectMapper j, int port, String key, Set<String> origins) {
+  EdgeGuard(
+      Sessions s,
+      AbuseLimits l,
+      ObjectMapper j,
+      int port,
+      String key,
+      String metricsKey,
+      Set<String> origins) {
     sessions = s;
     limits = l;
     json = j;
     directoryPort = port;
     directoryKey = key;
+    if (!metricsKey.isEmpty() && (!metricsKey.matches("[!-~]{32,256}") || metricsKey.equals(key)))
+      throw new IllegalStateException("Invalid separate metrics credential");
+    this.metricsKey = metricsKey;
     this.origins = origins;
   }
 
@@ -84,18 +95,30 @@ class EdgeGuard extends OncePerRequestFilter {
   protected void doFilterInternal(
       HttpServletRequest req, HttpServletResponse res, FilterChain chain)
       throws ServletException, IOException {
-    String p = req.getRequestURI();
+    String p =
+        org.springframework.web.util.UrlPathHelper.defaultInstance.getPathWithinApplication(req);
     boolean directory = p.startsWith("/internal/");
     try {
       if (directory || req.getLocalPort() == directoryPort) {
-        if (!(directory
-            && req.getLocalPort() == directoryPort
-            && Tokens.equal(directoryKey, req.getHeader("X-Directory-Key"))))
-          throw new PublicFailure(404, "NOT_FOUND", "接口不存在");
+        boolean metrics = p.equals("/internal/metrics/prometheus");
+        boolean allowed =
+            metrics
+                ? !metricsKey.isEmpty()
+                    && Tokens.equal("Bearer " + metricsKey, req.getHeader("Authorization"))
+                : p.startsWith("/internal/actors/")
+                    && Tokens.equal(directoryKey, req.getHeader("X-Directory-Key"));
+        if (!directory
+            || req.getLocalPort() != directoryPort
+            || !req.getMethod().equals("GET")
+            || !allowed) throw new PublicFailure(404, "NOT_FOUND", "接口不存在");
+        res.setHeader("Cache-Control", "no-store");
         chain.doFilter(req, res);
         return;
       }
-      boolean account = p.startsWith("/auth/") || p.startsWith("/v1/admin/users");
+      boolean account =
+          p.startsWith("/auth/") || p.startsWith("/v1/admin/users") || p.startsWith("/v1/me/");
+      // Operators must still be able to diagnose a Redis outage with a valid access token.
+      if (p.startsWith("/v1/admin/operations/")) res.setHeader("Cache-Control", "no-store");
       if (account) {
         res.setHeader("Cache-Control", "no-store");
         if (!Set.of("GET", "HEAD", "OPTIONS").contains(req.getMethod())) {
@@ -105,7 +128,8 @@ class EdgeGuard extends OncePerRequestFilter {
           boolean needsJson =
               p.equals("/auth/register")
                   || p.equals("/auth/login")
-                  || p.startsWith("/v1/admin/users");
+                  || p.startsWith("/v1/admin/users")
+                  || p.startsWith("/v1/me/");
           if (needsJson
               && (req.getContentType() == null
                   || !MediaType.APPLICATION_JSON.isCompatibleWith(

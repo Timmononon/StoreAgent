@@ -59,7 +59,10 @@ class OutboxPublisher:
             with db.begin():
                 row = (
                     db.query(TransactionOutbox)
-                    .filter(TransactionOutbox.id == outbox_id)
+                    .filter(
+                        TransactionOutbox.id == outbox_id,
+                        TransactionOutbox.topic == "run_event",
+                    )
                     .with_for_update()
                     .first()
                 )
@@ -74,7 +77,10 @@ class OutboxPublisher:
             with db.begin():
                 row = (
                     db.query(TransactionOutbox)
-                    .filter(TransactionOutbox.id == outbox_id)
+                    .filter(
+                        TransactionOutbox.id == outbox_id,
+                        TransactionOutbox.topic == "run_event",
+                    )
                     .first()
                 )
                 if row:

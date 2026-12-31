@@ -65,7 +65,7 @@ credentialed CORS 最多允许一个 canonical 前端 Origin；多个前端必�
 有效期内且已经撤销的 token 再次出现才视为 replay，服务端在同一用户范围撤销所有活跃 refresh
 token。服务端先判断 `expires_at` 再判断 `revoked_at`；过期 token 只返回 expired，不能借很久
 以前泄漏的 token 触发用户级撤销。
-`/auth/logout` 撤销当前 Cookie，`/auth/logout-all` 撤销当前用户全部活跃 token。
+`/auth/logout` 撤销当前 Cookie 对应的 Refresh Token，`/auth/logout-all` 撤销当前用户全部活跃 Refresh Token。两者均不推进账号凭据版本。客户端退出时清除内存中的 Access Token。已签发的 Access Token 在到期前仍可能有效。验证停用、降级或重置密码时，另用变更前的 Access Token 确认返回 401，包括已缓存的个人用量。
 
 所有在线生命周期写路径统一按以下顺序获取数据库锁：
 

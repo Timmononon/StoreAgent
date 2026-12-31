@@ -21,7 +21,7 @@ backend/
 ├── api/                 # HTTP 校验、鉴权、响应 schema、service 调用
 ├── threads/             # Thread/Message 生命周期与 append version
 ├── runs/                # Run 预留、幂等、owner lease/fencing、取消、HITL
-├── events/              # Event v1、PostgreSQL Journal/outbox、Redis 通知、SSE
+├── events/              # Event v1、Journal、Redis/SSE 与独立的平台事件 Outbox、RabbitMQ 发布
 ├── agent/               # Runtime factory、固定 middleware、Run request context
 ├── rag/                 # 检索图、证据评判、重写、合成、RAG Trace
 ├── documents/           # Document Catalog、Version 发布、Job 与清理

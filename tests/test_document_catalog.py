@@ -2,7 +2,8 @@ import hashlib
 import unittest
 from datetime import timedelta
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -15,8 +16,10 @@ from backend.db.models import (
     IndexJob,
     IndexManifest,
     KnowledgeBase,
+    TransactionOutbox,
     User,
 )
+from backend.events.platform import PLATFORM_TOPIC, PlatformEventWriter
 from backend.documents.catalog import (
     BuildProfile,
     CleanupJobStatus,
@@ -309,6 +312,92 @@ class DocumentCatalogTests(unittest.TestCase):
             expected_current_version_id=reservation.expected_current_version_id,
         )
 
+    def test_only_newly_published_or_finally_failed_candidates_notify_the_owner(self):
+        self.catalog = DocumentCatalog(
+            self.Session, platform_events=PlatformEventWriter(enabled=True)
+        )
+        first = self.reserve("private source")
+        self.publish(first)
+        replay = self.catalog.publish(
+            job_id=first.job.id,
+            publication_fence=first.publication_fence,
+            expected_current_version_id=first.expected_current_version_id,
+        )
+        self.assertFalse(replay.published)
+        self.assertFalse(self.reserve("private source").created)
+        second = self.reserve("failed source")
+        for _ in range(2):
+            self.catalog.fail(
+                job_id=second.job.id,
+                publication_fence=second.publication_fence,
+                error_code="INDEX_FAILED",
+                error_detail_redacted="diagnostics must stay in the catalog",
+            )
+        with self.Session() as db:
+            events = [
+                row.payload_json
+                for row in db.query(TransactionOutbox)
+                .filter_by(topic=PLATFORM_TOPIC)
+                .order_by(TransactionOutbox.id)
+            ]
+            self.assertEqual(
+                [
+                    ("document.published", first.version.id),
+                    ("document.failed", second.version.id),
+                ],
+                [(entry["type"], entry["version_id"]) for entry in events],
+            )
+            self.assertNotEqual(events[0]["event_id"], events[1]["event_id"])
+            for entry in events:
+                self.assertEqual(
+                    {
+                        "schema_version",
+                        "account_id",
+                        "tenant_id",
+                        "type",
+                        "document_id",
+                        "version_id",
+                        "event_id",
+                        "occurred_at",
+                    },
+                    set(entry),
+                )
+                self.assertEqual(first.document.id, entry["document_id"])
+                self.assertEqual(1, entry["account_id"])
+                self.assertEqual("tenant-a", entry["tenant_id"])
+                self.assertTrue(entry["occurred_at"].endswith("Z"))
+            self.assertEqual(
+                first.version.id, db.get(Document, first.document.id).current_version_id
+            )
+
+    def test_outbox_write_failure_rolls_back_document_publication(self):
+        self.catalog = DocumentCatalog(
+            self.Session, platform_events=PlatformEventWriter(enabled=True)
+        )
+        candidate = self.reserve("new candidate")
+        self.stage(candidate)
+        with self.Session.begin() as db:
+            db.execute(
+                text(
+                    "CREATE TRIGGER reject_projection BEFORE INSERT ON transaction_outbox "
+                    "WHEN NEW.topic='platform_event.v1' BEGIN SELECT RAISE(ABORT,'forced'); END"
+                )
+            )
+        with self.assertRaises(IntegrityError):
+            self.catalog.publish(
+                job_id=candidate.job.id,
+                publication_fence=candidate.publication_fence,
+                expected_current_version_id=None,
+            )
+        with self.Session() as db:
+            self.assertEqual(0, db.query(TransactionOutbox).count())
+            doc = db.get(Document, candidate.document.id)
+            self.assertIsNone(doc.current_version_id)
+            self.assertEqual(candidate.version.id, doc.pending_version_id)
+            self.assertEqual(
+                IndexJobStatus.STAGED, db.get(IndexJob, candidate.job.id).status
+            )
+
     def test_same_content_and_build_is_idempotent_but_new_build_is_new_version(self):
         first = self.reserve("version-one")
         repeated = self.reserve("version-one")
@@ -551,6 +640,9 @@ class DocumentCatalogTests(unittest.TestCase):
         self.assertEqual(ErrorCode.CONFLICT, raised.exception.code)
 
     def test_cancelled_and_dead_letter_jobs_clear_pending_and_cannot_publish(self):
+        self.catalog = DocumentCatalog(
+            self.Session, platform_events=PlatformEventWriter(enabled=True)
+        )
         current = self.reserve("version-one")
         self.publish(current)
         cancelled = self.reserve("version-two")
@@ -603,6 +695,15 @@ class DocumentCatalogTests(unittest.TestCase):
             dead_version = db.get(DocumentVersion, dead_letter.version.id)
             self.assertEqual(DocumentVersionStatus.SUPERSEDED, cancelled_version.status)
             self.assertEqual(DocumentVersionStatus.FAILED, dead_version.status)
+            self.assertEqual(
+                [current.version.id, dead_letter.version.id],
+                [
+                    row.payload_json["version_id"]
+                    for row in db.query(TransactionOutbox).order_by(
+                        TransactionOutbox.id
+                    )
+                ],
+            )
 
     def test_retire_is_atomic_logical_delete_and_idempotent(self):
         current = self.reserve("version-one")

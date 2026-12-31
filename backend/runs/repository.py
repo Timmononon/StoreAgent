@@ -34,6 +34,7 @@ from backend.db.models import (
 )
 from backend.events.generated.run_event_v1 import RunEventType, RunEventV1
 from backend.events.journal import append_event_in_session
+from backend.events.platform import PlatformEventWriter
 from backend.infra.database import SessionLocal
 from backend.model_control import (
     EMPTY_MODEL_CATALOG_SNAPSHOT,
@@ -155,8 +156,14 @@ def _cancelled_public_error() -> PublicError:
 class RunRepository:
     """Run reservation 的事务 seam：幂等、Thread fencing 与消息预留同地完成。"""
 
-    def __init__(self, session_factory: SessionFactory = SessionLocal):
+    def __init__(
+        self,
+        session_factory: SessionFactory = SessionLocal,
+        *,
+        platform_events: PlatformEventWriter | None = None,
+    ):
         self._session_factory = session_factory
+        self._platform_events = platform_events or PlatformEventWriter()
 
     @staticmethod
     def _record(run: Run, thread_id: str) -> RunRecord:
@@ -1306,7 +1313,7 @@ class RunRepository:
                     RunStatus.FAILED.value: RunEventType.RUN_FAILED,
                     RunStatus.CANCELLED.value: RunEventType.RUN_CANCELLED,
                 }[target]
-                append_event_in_session(
+                terminal = append_event_in_session(
                     db,
                     run=run,
                     thread_id=thread.thread_id,
@@ -1317,6 +1324,9 @@ class RunRepository:
                         "error": public_error.contract() if public_error else None,
                         "assistant_message_id": run.assistant_message_id,
                     },
+                )
+                self._platform_events.finalized_run(
+                    db, run, event_id=terminal.event.event_id, occurred_at=now
                 )
                 db.flush()
                 self._promote_next_queued(db, thread, now)

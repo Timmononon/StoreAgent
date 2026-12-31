@@ -6,8 +6,9 @@
 
 - `run_event_v1.json`：Run Event envelope/type 的唯一真源。
 - `tool_result_v1.json`：Tool Result/Artifact 的唯一真源。
+- `platform_event_v1.json` 约束 PostgreSQL Outbox 发给 Spring 消费者的最小终态消息。Python 在发送前读取，Java 在入口严格解码。修改需同步 `backend/events/platform_wire.py`、`identity/` 的 `PlatformEvent` 及两端契约测试。该私有消息没有浏览器生成类型，不能混入 SSE。
 
-修改后运行：
+Run Event 与 Tool Result 修改后运行
 
 ```bash
 uv run python scripts/generate_contract_types.py

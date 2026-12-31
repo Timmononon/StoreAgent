@@ -609,6 +609,44 @@ describe('durable chat projection', () => {
     expect(chatStore.activeNav).toBe('history');
   });
 
+  it('never submits a draft with a different account while the initial Thread is pending', async () => {
+    const { chatStore, threadStore } = setupStores('');
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof createThread>>>();
+    vi.mocked(createThread).mockReturnValueOnce(pending.promise);
+    vi.mocked(createRunEventStream).mockReset();
+    chatStore.userInput = '第一位用户的草稿';
+    const sending = chatStore.handleSend();
+    expect(createThread).toHaveBeenCalledOnce();
+    installAuthSession({ access_token: 'other-session', username: 'other', role: 'user' });
+    chatStore.resetWorkspace();
+    threadStore.$reset();
+    chatStore.userInput = '新用户的草稿';
+    pending.resolve(threadDetail('old-thread'));
+    await sending;
+    expect(createRunEventStream).not.toHaveBeenCalled();
+    expect(threadStore.threads).toEqual([]);
+    expect(chatStore.messagesByThread).toEqual({});
+    expect(chatStore.userInput).toBe('新用户的草稿');
+  });
+
+  it('ignores in-flight Run replay and avoids reconnecting a stale account', async () => {
+    const { chatStore, runsStore, threadStore } = setupStores();
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof getRunEvents>>>();
+    vi.mocked(getRunEvents).mockReturnValueOnce(pending.promise);
+    vi.mocked(connectRunEventStream).mockReset();
+    threadStore.setRunView('thread-1', 'run_1', 'running');
+    const restoring = chatStore.restoreRecoverableRunsForThread('thread-1');
+    expect(getRunEvents).toHaveBeenCalledOnce();
+    installAuthSession({ access_token: 'other-session', username: 'other', role: 'user' });
+    chatStore.resetWorkspace();
+    threadStore.$reset();
+    pending.resolve({ events: [event('run_1', 'thread-1', 1, 'run.started')], next_after: 1 });
+    await restoring;
+    expect(runsStore.byId).toEqual({});
+    expect(chatStore.messagesByThread).toEqual({});
+    expect(connectRunEventStream).not.toHaveBeenCalled();
+  });
+
   it('discards messages returned after the account has changed', async () => {
     const { chatStore } = setupStores();
     let finish!: (page: Awaited<ReturnType<typeof getThreadMessages>>) => void;
@@ -1173,6 +1211,44 @@ describe('durable chat projection', () => {
       '最近回答',
     ]);
     expect(chatStore.hasOlderMessages).toBe(false);
+  });
+
+  it.each(['RATE_LIMITED', 'CAPACITY_EXCEEDED', 'RATE_LIMIT_UNAVAILABLE'])(
+    'restores the draft and releases the thread after a %s rejection',
+    async (code) => {
+      vi.mocked(createRunEventStream).mockRejectedValueOnce({
+        response: {
+          status: code === 'RATE_LIMITED' ? 429 : 503,
+          headers: { 'Retry-After': '3' },
+          data: { error: { code, retryable: true } },
+        },
+      });
+      const { chatStore, runsStore, threadStore } = setupStores();
+      const initialCount = threadStore.threads[0].message_count;
+      chatStore.userInput = '重试前可编辑';
+      await chatStore.handleSend();
+      expect(createRunEventStream).toHaveBeenCalledOnce();
+      expect(chatStore.isInputLocked).toBe(false);
+      expect(runsStore.pendingCreates['thread-1']).toBeUndefined();
+      expect(chatStore.userInput).toBe('重试前可编辑');
+      expect(chatStore.messages).toHaveLength(0);
+      expect(threadStore.threads[0].message_count).toBe(initialCount);
+    }
+  );
+
+  it('unlocks after a rejection even if history refreshed the visible message list', async () => {
+    const pending = deferred<Awaited<ReturnType<typeof createRunEventStream>>>();
+    vi.mocked(createRunEventStream).mockReturnValueOnce(pending.promise);
+    const { chatStore } = setupStores();
+    chatStore.userInput = '保留这个草稿';
+    const creating = chatStore.handleSend();
+    expect(chatStore.isInputLocked).toBe(true);
+    chatStore.setViewedThread('thread-1', [{ text: '持久化历史', isUser: true }]);
+    pending.reject({ response: { status: 429 } });
+    await creating;
+    expect(chatStore.isInputLocked).toBe(false);
+    expect(chatStore.userInput).toBe('保留这个草稿');
+    expect(chatStore.messages.map((item) => item.text)).toEqual(['持久化历史']);
   });
 
   it('renders a safe create failure without exposing transport details', async () => {

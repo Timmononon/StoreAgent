@@ -120,6 +120,92 @@ describe('connectRunEventStream', () => {
     });
   });
 
+  it('records question headers once, even if a reconnect supplies a different window', async () => {
+    vi.useFakeTimers();
+    const start = streamResponse([event(1, 'run.created')]);
+    start.headers.set('X-Run-ID', 'run_1');
+    start.headers.set('X-Thread-Version', '2');
+    start.headers.set('RateLimit-Remaining', '2');
+    const recovery = streamResponse([event(2)]);
+    recovery.headers.set('RateLimit-Remaining', '118');
+    const fetchMock = vi.fn().mockResolvedValueOnce(start).mockResolvedValueOnce(recovery);
+    vi.stubGlobal('fetch', fetchMock);
+    const received: (string | null)[] = [];
+    const opened = await createRunEventStream({
+      threadId: 'thread-1',
+      token: 'fixture',
+      request: { message: 'hi', idempotency_key: 'key' },
+      onEvent: vi.fn(),
+      onCreateHeaders: (headers) => received.push(headers.get('RateLimit-Remaining')),
+    });
+    const connecting = opened.connect();
+    await vi.runAllTimersAsync();
+    await connecting;
+    expect(received).toEqual(['2']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toBe('/v1/runs/run_1/stream');
+    expect(requestHeaders(fetchMock, 1)['Last-Event-ID']).toBe('1');
+  });
+
+  it('returns a normalized 429 window before opening a stream and never retries POST', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1800000000000);
+    const fetchMock = vi.fn().mockResolvedValue(
+      errorResponse(
+        429,
+        { code: 'RATE_LIMITED' },
+        {
+          'Retry-After': '23',
+          'RateLimit-Limit': '3',
+          'RateLimit-Remaining': '0',
+          'RateLimit-Reset': '1800000023',
+        }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      createRunEventStream({
+        threadId: 'thread-1',
+        token: 'fixture',
+        request: { message: 'hi', idempotency_key: 'key' },
+        onEvent: vi.fn(),
+      })
+    ).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      retryAfterSeconds: 23,
+      requestWindow: { limit: 3, remaining: 0, resetAt: 1800000023000 },
+    });
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('drops a chunk arriving after an observer disconnects while read() is pending', async () => {
+    const controller = new AbortController();
+    const opened = Promise.withResolvers<void>();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        source = c;
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)));
+    const onEvent = vi.fn();
+    const reading = connectRunEventStream({
+      runId: 'run_1',
+      threadId: 'thread-1',
+      token: 'fixture',
+      signal: controller.signal,
+      onEvent,
+      onOpen: () => opened.resolve(),
+    });
+    await opened.promise;
+    controller.abort();
+    source.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(event(1)) + '\n\n'));
+    source.close();
+    await expect(reading).resolves.toBe(0);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
   it('sends Bearer and Last-Event-ID, reports open, and stops on terminal', async () => {
     const cancel = vi.fn(async () => undefined);
     const fetchMock = vi.fn().mockResolvedValue(streamResponse([event(4)], cancel));

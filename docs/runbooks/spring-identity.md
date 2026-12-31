@@ -1,6 +1,8 @@
 # Spring 主后端与 MySQL 账号运维
 
-浏览器和 Cloudflare Tunnel 的 HTTP 源站均应连接 Spring 公共端口。默认端口为 8000。Spring 托管 Vue 构建，处理 `/auth/*`、`/v1/admin/users*` 并转发业务请求。内部 Python 服务、账号目录、MySQL、Redis、PostgreSQL 和 Milvus 仅供服务器内的服务访问。
+浏览器和 Cloudflare Tunnel 的 HTTP 源站均应连接 Spring 公共端口。默认端口为 8000。Spring 托管 Vue 构建，处理 `/auth/*`、`/v1/admin/users*`、`/v1/admin/operations/*`、`/v1/me/*` 并转发业务请求。内部 Python 服务、账号目录、指标端点、MySQL、Redis、PostgreSQL、RabbitMQ 和 Milvus 仅供服务器内部访问。
+
+已使用 Spring 账号的部署直接升级到 Flyway V5、Alembic `0023_platform_outbox`。发布步骤、频率与容量配置、可选 RabbitMQ 接入、监控端口和死信处理见[平台服务运维](platform-services.md)。不要重跑旧账号导入流程。
 
 ## 服务与数据
 
@@ -51,7 +53,7 @@ mvn -B -f identity/pom.xml clean verify
 
 ### 模型连接的密钥与验收
 
-业务 PostgreSQL 迁移到 `0022_model_connections`。Windows 自托管环境的引擎与 Worker 通过 systemd 的 `EnvironmentFile=/etc/storeagent-identity/model-credentials.env` 加载 `MODEL_CREDENTIAL_KEY`。首次安装使用密码学随机生成的 32 字节独立密钥，按 URL-safe Base64 编码，文件仅允许 root 读写。将密钥纳入独立受保护的备份，随业务数据库配套恢复；重新生成密钥会使原有密文无法解密。直接运行在线评测的进程也须从受保护的部署环境加载相同密钥。
+模型连接由 PostgreSQL 迁移 `0022_model_connections` 引入，当前版本应继续升级到 head。Windows 自托管环境的引擎与 Worker 通过 systemd 的 `EnvironmentFile=/etc/storeagent-identity/model-credentials.env` 加载 `MODEL_CREDENTIAL_KEY`。首次安装使用密码学随机生成的 32 字节独立密钥，按 URL-safe Base64 编码，文件仅允许 root 读写。将密钥纳入独立受保护的备份，随业务数据库配套恢复。重新生成密钥会使原有密文无法解密。直接运行在线评测的进程也须从受保护的部署环境加载相同密钥。
 
 从两个账号的「我的模型」分别检查配置，确认保存时仅返回地址、模型名与配置状态。普通账号访问评测连接接口应返回 403。管理员在「模型中心」维护评测裁判连接；移除个人或评测连接会撤销对应范围内的全部历史 Key。
 

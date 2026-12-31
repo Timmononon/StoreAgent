@@ -1,0 +1,5 @@
+# Optional Java 21 single-instance profile for the measured usage-read workload.
+# Leaves CPU/container policy alone. Allow extra memory outside the Java heap.
+-Xms384m
+-Xmx384m
+-XX:+UseG1GC

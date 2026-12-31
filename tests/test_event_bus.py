@@ -1,6 +1,7 @@
 import unittest
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -16,6 +17,7 @@ from backend.db.models import (
 from backend.events.bus import PersistentEventBus
 from backend.events.journal import RunEventJournal
 from backend.events.outbox import OutboxPublisher
+from backend.events.platform import PLATFORM_TOPIC, PlatformEventWriter
 from backend.events.redis_transport import RedisEventTransport
 from backend.events.sse import format_sse_event
 from backend.runs.repository import RunRepository
@@ -200,6 +202,129 @@ class EventBusTests(unittest.IsolatedAsyncioTestCase):
                 run_id=reservation.run.id,
             )
         self.assertEqual(ErrorCode.RUN_NOT_FOUND, raised.exception.code)
+
+    async def test_usage_projection_tracks_terminal_facts_and_never_leaks_answer_text(
+        self,
+    ):
+        service = RunService(
+            RunRepository(
+                self.Session, platform_events=PlatformEventWriter(enabled=True)
+            ),
+            model_control=static_model_control,
+            _allow_implicit_threads=True,
+        )
+        for outcome in ("completed", "failed", "cancelled", "cancelled_before_claim"):
+            with self.subTest(outcome):
+                run_id = service.create_run(
+                    actor_id=1,
+                    thread_id=f"thread-{outcome}",
+                    message="private question",
+                    idempotency_key=outcome,
+                    tenant_id="tenant-a",
+                ).run.id
+                if outcome == "cancelled_before_claim":
+                    service.request_cancel(actor_id=1, run_id=run_id)
+                    service.request_cancel(actor_id=1, run_id=run_id)
+                else:
+                    claimed = service.claim_run(run_id=run_id, worker_id="worker")
+                    if outcome == "cancelled":
+                        service.request_cancel(actor_id=1, run_id=run_id)
+                    if outcome == "failed":
+                        service.fail_run(
+                            run_id=run_id,
+                            message="private details",
+                            fencing_token=claimed.fencing_token,
+                        )
+                    else:
+                        service.complete_run(
+                            run_id=run_id,
+                            content="private answer",
+                            fencing_token=claimed.fencing_token,
+                        )
+                        if outcome == "completed":
+                            service.complete_run(
+                                run_id=run_id,
+                                content="private answer",
+                                fencing_token=claimed.fencing_token,
+                            )
+                with self.Session() as db:
+                    status = "cancelled" if outcome.startswith("cancelled") else outcome
+                    terminal = (
+                        db.query(RunEvent)
+                        .filter_by(run_id=run_id, event_type=f"run.{status}")
+                        .one()
+                    )
+                    row = (
+                        db.query(TransactionOutbox)
+                        .filter_by(topic=PLATFORM_TOPIC, aggregate_id=run_id)
+                        .one()
+                    )
+                    self.assertEqual(
+                        {
+                            "schema_version": 1,
+                            "type": "run.finalized",
+                            "run_id": run_id,
+                            "event_id": terminal.event_id,
+                            "status": status,
+                            "account_id": 1,
+                            "tenant_id": "tenant-a",
+                            "occurred_at": db.get(Run, run_id).finished_at.isoformat()
+                            + "Z",
+                        },
+                        row.payload_json,
+                    )
+        # The Redis publisher cannot acknowledge a RabbitMQ projection.
+        transport = FakeTransport()
+        publisher = OutboxPublisher(transport, self.Session)
+        self.assertGreater(await publisher.publish_pending(limit=100), 0)
+        with self.Session() as db:
+            platform_row = (
+                db.query(TransactionOutbox).filter_by(topic=PLATFORM_TOPIC).first()
+            )
+            self.journal.mark_outbox_published(platform_row.id)
+        with self.Session() as db:
+            self.assertEqual(
+                4,
+                db.query(TransactionOutbox)
+                .filter_by(topic=PLATFORM_TOPIC, published_at=None)
+                .count(),
+            )
+
+    async def test_projection_failure_rolls_back_run_and_both_terminal_events(self):
+        service = RunService(
+            RunRepository(
+                self.Session, platform_events=PlatformEventWriter(enabled=True)
+            ),
+            model_control=static_model_control,
+            _allow_implicit_threads=True,
+        )
+        run_id = self.create_run().run.id
+        claimed = service.claim_run(run_id=run_id, worker_id="worker")
+        with self.Session.begin() as db:
+            db.execute(
+                text(
+                    "CREATE TRIGGER reject_projection BEFORE INSERT ON transaction_outbox "
+                    "WHEN NEW.topic='platform_event.v1' BEGIN SELECT RAISE(ABORT,'forced'); END"
+                )
+            )
+        with self.assertRaises(IntegrityError):
+            service.complete_run(
+                run_id=run_id,
+                content="private answer",
+                fencing_token=claimed.fencing_token,
+            )
+        with self.Session() as db:
+            run = db.get(Run, run_id)
+            self.assertEqual("running", run.status)
+            self.assertIsNone(run.finished_at)
+            self.assertNotEqual(
+                "private answer", db.get(Message, run.assistant_message_id).content
+            )
+            self.assertFalse(
+                db.query(RunEvent)
+                .filter(RunEvent.event_type.in_(["message.completed", "run.completed"]))
+                .count()
+            )
 
     async def test_duplicate_finalize_does_not_append_terminal_event_twice(self):
         reservation = self.create_run()

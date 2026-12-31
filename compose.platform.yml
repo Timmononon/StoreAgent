@@ -1,0 +1,31 @@
+# Optional broker for the private platform-event circuit. No management UI or public port.
+services:
+  platform-rabbitmq:
+    image: rabbitmq:4.2.9-alpine@sha256:260a1a45e055e8481ca5665bc4468e94b094200f6a58f11e3be0839adf702011
+    hostname: storeagent-rabbit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SPRING_RABBITMQ_PORT:-5672}:5672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${SPRING_RABBITMQ_USERNAME:?dedicated RabbitMQ user required}
+      RABBITMQ_DEFAULT_VHOST: ${SPRING_RABBITMQ_VIRTUAL_HOST:-storeagent}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        RABBITMQ_DEFAULT_PASS="$$(cat /run/secrets/platform_rabbit_password)"
+        test -n "$$RABBITMQ_DEFAULT_PASS"
+        export RABBITMQ_DEFAULT_PASS
+        exec docker-entrypoint.sh rabbitmq-server
+    secrets:
+      - platform_rabbit_password
+    volumes:
+      - ${PLATFORM_RABBIT_DATA:?dedicated RabbitMQ data directory required}:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+      start_period: 30s
+secrets:
+  platform_rabbit_password:
+    file: ${PLATFORM_RABBIT_PASSWORD_FILE:?RabbitMQ password file required}

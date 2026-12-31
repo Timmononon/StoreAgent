@@ -11,6 +11,7 @@
 
 根文件只负责跨仓库规则。进入具体模块前，读取对应指南；从仓库根目录启动 Agent 时也要主动读取，而不要假设子目录文件已自动进入上下文。
 
+- Spring 主后端　[`identity/AGENTS.md`](identity/AGENTS.md)
 - 后端：[`backend/AGENTS.md`](backend/AGENTS.md)
 - RAG：[`backend/rag/AGENTS.md`](backend/rag/AGENTS.md)
 - 认证与入口安全：[`backend/auth/AGENTS.md`](backend/auth/AGENTS.md)
@@ -27,7 +28,7 @@ StoreAgent 是知识库优先、面向真实运行与评测的 Agent 平台。�
 
 主要技术栈：
 
-- 主后端：Java 21、Spring Boot、Spring Security、MySQL、Flyway，源码位于 `identity/`。
+- 主后端使用 Java 21、Spring Boot、Spring Security、MySQL、Flyway、MyBatis-Plus 与 Resilience4j。可选平台事件由 Spring Cloud Stream 消费 RabbitMQ 消息，源码位于 `identity/`。
 - Agent 引擎：Python 3.12、FastAPI、Pydantic、SQLAlchemy、PostgreSQL、Redis、Milvus、LangChain/LangGraph、`uv`。
 - 前端：Vue 3、TypeScript、Pinia、Axios、Vite、Sass、Vitest、Playwright、`npm`。
 - 生产形态：API、Indexing Worker、Evaluation Worker 分进程运行；PostgreSQL、Redis、Milvus 为共享基础设施；前端构建由 Spring Boot 同源托管。
@@ -49,9 +50,10 @@ StoreAgent 是知识库优先、面向真实运行与评测的 Agent 平台。�
 
 ```text
 StoreAgent/
+├── identity/                # Spring 公共入口、账号和审计、个人投影、运行状态
 ├── backend/                 # API、Agent、RAG、持久运行、能力与安全实现
 ├── frontend/                # Vue 3 前端与浏览器状态投影
-├── contracts/               # Run Event / Tool Result JSON Schema 真源
+├── contracts/               # Run Event / Tool Result / Platform Event JSON Schema 真源
 ├── migrations/              # PostgreSQL 前向迁移（Alembic script_location）
 ├── evals/rag/               # 版本化 Dataset、Observation、Gate、baseline、schema
 ├── scripts/                 # 生成器、评测、benchmark、兼容性 smoke
