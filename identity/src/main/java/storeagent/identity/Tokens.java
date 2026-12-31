@@ -34,14 +34,18 @@ class Tokens {
   }
 
   String access(Principal a) {
-    return sign(a, "storeagent-web", web, minutes * 60);
+    return sign(a, "storeagent-web", web, minutes * 60, LimitPolicy.DEFAULT);
   }
 
   String internal(Principal a) {
-    return sign(a, "storeagent-engine", engine, 30);
+    return internal(a, LimitPolicy.DEFAULT);
   }
 
-  private String sign(Principal a, String audience, byte[] key, int seconds) {
+  String internal(Principal a, LimitPolicy policy) {
+    return sign(a, "storeagent-engine", engine, 30, policy);
+  }
+
+  private String sign(Principal a, String audience, byte[] key, int seconds, LimitPolicy policy) {
     Instant now = Instant.now();
     var claims =
         new JWTClaimsSet.Builder()
@@ -53,10 +57,13 @@ class Tokens {
             .claim("ver", a.version())
             .issueTime(Date.from(now))
             .expirationTime(Date.from(now.plusSeconds(seconds)))
-            .jwtID(UUID.randomUUID().toString())
-            .build();
+            .jwtID(UUID.randomUUID().toString());
+    if (policy.run_requests_per_minute() != null)
+      claims.claim("run_requests_per_minute", policy.run_requests_per_minute());
+    if (policy.uploads_per_hour() != null)
+      claims.claim("uploads_per_hour", policy.uploads_per_hour());
     try {
-      var t = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
+      var t = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims.build());
       t.sign(new MACSigner(key));
       return t.serialize();
     } catch (JOSEException ex) {

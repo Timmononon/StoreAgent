@@ -167,10 +167,20 @@ class Sessions {
 
   Principal authenticate(String raw) {
     Principal claimed = tokens.parseAccess(raw);
-    Account a = accounts.findById(claimed.id()).orElseThrow(PublicFailure::unauthorized);
-    if (!a.enabled || a.version != claimed.version() || !a.username.equals(claimed.username()))
-      throw PublicFailure.unauthorized();
-    return Principal.of(a);
+    // Every access still observes MySQL. Do not fetch password hashes or hydrate managed entities.
+    Principal current =
+        sql.query(
+            "SELECT id, username, role, credential_version FROM accounts WHERE id=? AND"
+                + " enabled=TRUE",
+            rs ->
+                rs.next()
+                    ? new Principal(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getLong(4))
+                    : null,
+            claimed.id());
+    if (current == null
+        || current.version() != claimed.version()
+        || !current.username().equals(claimed.username())) throw PublicFailure.unauthorized();
+    return current;
   }
 
   @Scheduled(cron = "0 15 3 * * *", zone = "UTC")

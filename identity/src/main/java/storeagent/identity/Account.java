@@ -2,6 +2,8 @@ package storeagent.identity;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "accounts")
@@ -26,6 +28,8 @@ class Account {
   long version;
 
   @Column(name = "created_at", nullable = false)
+  // MySQL DATETIME stores UTC wall time. Avoid an extra conversion through the JVM time zone.
+  @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
   LocalDateTime createdAt;
 
   protected Account() {}

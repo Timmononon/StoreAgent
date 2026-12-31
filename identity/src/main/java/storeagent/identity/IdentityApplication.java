@@ -1,5 +1,7 @@
 package storeagent.identity;
 
+import io.micrometer.core.aop.TimedAspect;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.catalina.connector.Connector;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
@@ -21,6 +23,11 @@ public class IdentityApplication {
     } else {
       SpringApplication.run(IdentityApplication.class, args);
     }
+  }
+
+  @Bean
+  TimedAspect timings(MeterRegistry meters) {
+    return new TimedAspect(meters);
   }
 
   @Bean

@@ -1,5 +1,6 @@
 package storeagent.identity;
 
+import io.micrometer.core.annotation.Timed;
 import java.time.LocalDateTime;
 import java.util.*;
 import org.springframework.data.domain.*;
@@ -23,12 +24,19 @@ class UserAdministration {
   private final Sessions sessions;
   private final JdbcTemplate sql;
   private final Passwords passwords;
+  private final AccountLimits limits;
 
-  UserAdministration(Accounts accounts, Sessions sessions, JdbcTemplate sql, Passwords passwords) {
+  UserAdministration(
+      Accounts accounts,
+      Sessions sessions,
+      JdbcTemplate sql,
+      Passwords passwords,
+      AccountLimits limits) {
     this.accounts = accounts;
     this.sessions = sessions;
     this.sql = sql;
     this.passwords = passwords;
+    this.limits = limits;
   }
 
   UserPage list(String query, int page, int size) {
@@ -47,9 +55,12 @@ class UserAdministration {
     return accounts.lockId(target).orElseThrow(() -> new PublicFailure(404, "NOT_FOUND", "用户不存在"));
   }
 
-  private void invalidate(Principal actor, Account a, String operation) {
+  private void invalidate(Account a) {
     a.version++;
     sessions.revoke(a.id);
+  }
+
+  private void audit(Principal actor, Account a, String operation) {
     sql.update(
         "INSERT INTO account_admin_events(actor_id,target_id,operation,created_at) VALUES(?,?,?,?)",
         actor.id(),
@@ -59,6 +70,7 @@ class UserAdministration {
   }
 
   @Transactional
+  @Timed("storeagent.admin.mutation")
   public UserView change(Principal actor, int id, UserChange change) {
     if (change.role() == null && change.enabled() == null)
       throw PublicFailure.invalid("请指定角色或账号状态");
@@ -71,17 +83,36 @@ class UserAdministration {
       if (a.id == actor.id() || accounts.countByEnabledTrueAndRole("admin") <= 1)
         throw new PublicFailure(409, "CONFLICT", "不能停用或降级当前管理员或最后一个可用管理员");
     }
+    if (!role.equals(a.role)) audit(actor, a, "role_changed");
+    if (enabled != a.enabled) audit(actor, a, enabled ? "account_enabled" : "account_disabled");
     a.role = role;
     a.enabled = enabled;
-    invalidate(actor, a, "account_changed");
+    invalidate(a);
     return UserView.of(a);
   }
 
   @Transactional
+  @Timed("storeagent.admin.mutation")
   public void reset(Principal actor, int id, String password) {
     Sessions.checkPassword(password);
     Account a = lockForAdmin(actor, id);
     a.passwordHash = passwords.hash(password);
-    invalidate(actor, a, "password_reset");
+    invalidate(a);
+    audit(actor, a, "password_reset");
+  }
+
+  LimitPolicy limits(int id) {
+    if (!accounts.existsById(id)) throw new PublicFailure(404, "NOT_FOUND", "用户不存在");
+    return limits.read(id);
+  }
+
+  @Transactional
+  @Timed("storeagent.admin.mutation")
+  public LimitPolicy replaceLimits(Principal actor, int id, LimitPolicy requested) {
+    Account target = lockForAdmin(actor, id);
+    LimitPolicy updated = limits.replace(id, requested);
+    if (!updated.version().equals(requested.version()))
+      audit(actor, target, updated.usesDefaults() ? "limits_reset" : "limits_changed");
+    return updated;
   }
 }

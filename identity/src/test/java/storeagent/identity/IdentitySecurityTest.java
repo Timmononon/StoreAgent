@@ -2,9 +2,63 @@ package storeagent.identity;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.*;
+import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.*;
 
 class IdentitySecurityTest {
+  @Test
+  void emptyMetricsKeyDisablesScrapingAndInternalCapabilitiesAreNotInterchangeable()
+      throws Exception {
+    var json = new ObjectMapper();
+    String directory = "d".repeat(40);
+    assertThrows(
+        IllegalStateException.class,
+        () -> new EdgeGuard(null, null, json, 18120, directory, directory, Set.of()));
+    var guard = new EdgeGuard(null, null, json, 18120, directory, "", Set.of());
+    for (int port : List.of(18120, 8000)) {
+      var request = new MockHttpServletRequest("GET", "/internal/metrics/prometheus");
+      request.setLocalPort(port);
+      request.addHeader("Authorization", "Bearer ");
+      request.addHeader("X-Directory-Key", directory);
+      var response = new MockHttpServletResponse();
+      guard.doFilter(request, response, (req, res) -> fail("metrics should be disabled"));
+      assertEquals(404, response.getStatus());
+    }
+  }
+
+  @Test
+  void publicSpecCombinesEngineAndAccountContractsWithoutInternalEndpoints() throws Exception {
+    var json = new ObjectMapper();
+    var out = new ByteArrayOutputStream();
+    var engine = json.createObjectNode();
+    engine.putObject("paths").putObject("/v1/threads");
+    engine.putObject("components").putObject("schemas").putObject("Thread");
+    new PublicApiSpec(json).write(new ByteArrayInputStream(json.writeValueAsBytes(engine)), out);
+    var combined = json.readTree(out.toByteArray());
+    var paths = combined.required("paths");
+    assertTrue(paths.has("/v1/threads"));
+    assertTrue(combined.at("/components/schemas/Thread").isObject());
+    for (String path :
+        List.of(
+            "/v1/admin/users/audit-events",
+            "/v1/admin/users/{id}/limits",
+            "/v1/me/notifications",
+            "/v1/me/notifications/{id}/read",
+            "/v1/me/usage",
+            "/v1/admin/operations/overview")) {
+      for (var method : paths.required(path)) {
+        assertTrue(method.at("/security/0/HTTPBearer").isArray());
+        String ref = method.at("/responses/200/content/application~1json/schema/$ref").asText();
+        assertTrue(ref.startsWith("#/components/schemas/"));
+        assertTrue(combined.at(ref.substring(1)).isObject());
+      }
+    }
+    paths.fieldNames().forEachRemaining(name -> assertFalse(name.startsWith("/internal/")));
+  }
+
   @Test
   void readsPythonPasswordVectors() {
     var passwords = new Passwords(100000);

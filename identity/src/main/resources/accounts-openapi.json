@@ -205,6 +205,417 @@
         }
       }
     },
+    "/v1/admin/users/audit-events": {
+      "get": {
+        "operationId": "adminAuditEvents",
+        "summary": "按操作时间倒序查看管理员操作记录，起始时间包含在内，结束时间不包含在内",
+        "tags": [
+          "用户管理"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "target_id",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "actor_id",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "operation",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "account_changed",
+                "role_changed",
+                "account_disabled",
+                "account_enabled",
+                "password_reset",
+                "limits_changed",
+                "limits_reset"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 25,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAuditPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
+    "/v1/admin/users/{id}/limits": {
+      "get": {
+        "operationId": "adminReadLimits",
+        "summary": "查看账号请求频率",
+        "tags": [
+          "用户管理"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLimitPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "404": {
+            "description": "账号不存在"
+          }
+        }
+      },
+      "put": {
+        "operationId": "adminReplaceLimits",
+        "summary": "更新频率，传入当前版本并用 null 恢复单项默认值",
+        "tags": [
+          "用户管理"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLimitPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLimitPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "404": {
+            "description": "账号不存在"
+          },
+          "409": {
+            "description": "已有其他更新，请重新读取版本"
+          }
+        }
+      }
+    },
+    "/v1/me/notifications": {
+      "get": {
+        "operationId": "personalNotifications",
+        "summary": "按到达顺序查看当前账号的站内通知",
+        "tags": [
+          "个人中心"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^evt_[0-9a-f]{32}$"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 20,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
+    "/v1/me/notifications/{id}/read": {
+      "post": {
+        "operationId": "readNotification",
+        "summary": "将当前账号的通知标为已读",
+        "tags": [
+          "个人中心"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^evt_[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "404": {
+            "description": "未找到该通知"
+          }
+        }
+      }
+    },
+    "/v1/me/usage": {
+      "get": {
+        "operationId": "personalRunUsage",
+        "summary": "按北京时间统计当前账号每日结束的问答",
+        "tags": [
+          "个人中心"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalUsage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
+    "/v1/admin/operations/overview": {
+      "get": {
+        "operationId": "adminOperationsOverview",
+        "summary": "查看各依赖探测结果和本机连接容量",
+        "tags": [
+          "运行状态"
+        ],
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationsOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效"
+          },
+          "401": {
+            "description": "请重新登录"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
     "/v1/admin/users/{id}": {
       "patch": {
         "operationId": "adminChangeAccount",
@@ -485,6 +896,381 @@
         }
       },
       "required": []
+    },
+    "AdminAuditEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "actor_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "actor_username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "target_username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "account_changed",
+            "role_changed",
+            "account_disabled",
+            "account_enabled",
+            "password_reset",
+            "limits_changed",
+            "limits_reset"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "actor_id",
+        "actor_username",
+        "target_id",
+        "target_username",
+        "operation",
+        "created_at"
+      ],
+      "additionalProperties": false
+    },
+    "AdminAuditPage": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/AdminAuditEvent"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "events",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "AccountLimitPolicy": {
+      "type": "object",
+      "properties": {
+        "run_requests_per_minute": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 600
+        },
+        "uploads_per_hour": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "run_requests_per_minute",
+        "uploads_per_hour",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "PersonalNotification": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-9a-f]{32}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "document.published",
+            "document.failed"
+          ]
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "version_id": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "read_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "document_id",
+        "version_id",
+        "occurred_at",
+        "read_at"
+      ],
+      "additionalProperties": false
+    },
+    "NotificationRead": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^evt_[0-9a-f]{32}$"
+        },
+        "read_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "read_at"
+      ],
+      "additionalProperties": false
+    },
+    "NotificationPage": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "unread": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/PersonalNotification"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^evt_[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "enabled",
+        "unread",
+        "items",
+        "next_cursor"
+      ],
+      "additionalProperties": false
+    },
+    "DailyRunUsage": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cancelled": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "date",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "additionalProperties": false
+    },
+    "PersonalUsage": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "started_on": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "updated_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/DailyRunUsage"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "started_on",
+        "updated_at",
+        "days"
+      ],
+      "additionalProperties": false
+    },
+    "ServiceObservation": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "gateway",
+            "mysql",
+            "redis",
+            "engine",
+            "indexing_worker",
+            "reranker"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "unknown",
+            "disabled"
+          ]
+        },
+        "latency_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "status",
+        "latency_ms",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ConnectionCapacity": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "run_create",
+            "run_reconnect",
+            "upload"
+          ]
+        },
+        "active": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "rejected": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "active",
+        "limit",
+        "rejected"
+      ],
+      "additionalProperties": false
+    },
+    "OperationsOverview": {
+      "type": "object",
+      "properties": {
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "rerank_enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ServiceObservation"
+          }
+        },
+        "capacities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/components/schemas/ConnectionCapacity"
+          }
+        }
+      },
+      "required": [
+        "checked_at",
+        "rerank_enabled",
+        "services",
+        "capacities"
+      ],
+      "additionalProperties": false
     },
     "AccountPasswordReset": {
       "type": "object",

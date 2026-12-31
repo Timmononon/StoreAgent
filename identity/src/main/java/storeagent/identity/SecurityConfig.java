@@ -20,6 +20,7 @@ class SecurityConfig {
       ObjectMapper json,
       @Value("${DIRECTORY_PORT}") int port,
       @Value("${DIRECTORY_KEY}") String directoryKey,
+      @Value("${METRICS_READ_KEY:}") String metricsKey,
       @Value("${CORS_ORIGINS:}") String configured,
       @Value("${CORS_ALLOW_CREDENTIALS:false}") boolean credentials)
       throws Exception {
@@ -40,7 +41,15 @@ class SecurityConfig {
     cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
     cors.setAllowedHeaders(
         List.of("Content-Type", "Authorization", "Last-Event-ID", "X-Request-ID"));
-    cors.setExposedHeaders(List.of("X-Request-ID", "X-Run-ID", "X-Thread-Version"));
+    cors.setExposedHeaders(
+        List.of(
+            "X-Request-ID",
+            "X-Run-ID",
+            "X-Thread-Version",
+            "RateLimit-Limit",
+            "RateLimit-Remaining",
+            "RateLimit-Reset",
+            "Retry-After"));
     UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/**", cors);
     http.cors(c -> c.configurationSource(source))
@@ -89,7 +98,13 @@ class SecurityConfig {
                         "/auth/logout",
                         "/auth/refresh")
                     .permitAll()
-                    .requestMatchers("/v1/admin/users", "/v1/admin/users/**", "/v1/rag-evaluations", "/v1/rag-evaluations/**", "/v1/models/evaluation/connection")
+                    .requestMatchers(
+                        "/v1/admin/users",
+                        "/v1/admin/users/**",
+                        "/v1/admin/operations/**",
+                        "/v1/rag-evaluations",
+                        "/v1/rag-evaluations/**",
+                        "/v1/models/evaluation/connection")
                     .hasRole("admin")
                     .requestMatchers(
                         "/auth/me", "/auth/logout-all", "/v1/**", "/documents", "/documents/**")
@@ -104,7 +119,13 @@ class SecurityConfig {
                         (rq, rs, ex) -> EdgeGuard.error(rs, json, PublicFailure.forbidden())))
         .addFilterBefore(
             new EdgeGuard(
-                sessions, limits, json, port, directoryKey, credentials ? origins : Set.of()),
+                sessions,
+                limits,
+                json,
+                port,
+                directoryKey,
+                metricsKey,
+                credentials ? origins : Set.of()),
             AnonymousAuthenticationFilter.class);
     return http.build();
   }
